@@ -18,11 +18,11 @@ services:
       - -c
       - idle_in_transaction_session_timeout=5min
     env_file:
-      - nextcloud.local.env
+      - path: nextcloud.local.env
+        format: raw
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - "${ROOT}/postgres:/var/lib/postgresql/data"
     healthcheck:
@@ -58,7 +58,8 @@ services:
         max-file: "3"
     init: true
     env_file:
-      - nextcloud.local.env
+      - path: nextcloud.local.env
+        format: raw
     depends_on:
       postgres:
         condition: service_healthy
@@ -70,10 +71,8 @@ services:
       POSTGRES_HOST: postgres
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       REDIS_HOST: redis
       NEXTCLOUD_ADMIN_USER: ${NEXTCLOUD_ADMIN_USER}
-      NEXTCLOUD_ADMIN_PASSWORD: ${NEXTCLOUD_ADMIN_PASSWORD}
       NEXTCLOUD_TRUSTED_DOMAINS: 127.0.0.1
       NEXTCLOUD_DATA_DIR: /var/www/html/data
       TRUSTED_PROXIES: 127.0.0.1
@@ -106,7 +105,8 @@ services:
         max-file: "3"
     entrypoint: /cron.sh
     env_file:
-      - nextcloud.local.env
+      - path: nextcloud.local.env
+        format: raw
     depends_on:
       postgres:
         condition: service_healthy
@@ -116,7 +116,6 @@ services:
       POSTGRES_HOST: postgres
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       REDIS_HOST: redis
       NEXTCLOUD_TRUSTED_DOMAINS: 127.0.0.1
       NEXTCLOUD_DATA_DIR: /var/www/html/data

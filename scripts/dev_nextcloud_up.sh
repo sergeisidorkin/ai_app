@@ -9,7 +9,7 @@ DIR="$ROOT/deploy/nextcloud"
 ENV_FILE="$DIR/nextcloud.local.env"
 EXAMPLE="$DIR/nextcloud.local.env.example"
 APP_ENV="$ROOT/.env.dev"
-COMPOSE=(docker compose -f "$DIR/docker-compose.local.yml" --env-file "$ENV_FILE")
+COMPOSE=(docker compose -f "$DIR/docker-compose.local.yml" --project-directory "$DIR")
 WRITE_ENV=0
 
 if [[ "${1:-}" == "--write-env" ]]; then
@@ -30,6 +30,26 @@ if grep -q 'replace-me' "$ENV_FILE"; then
   echo "Replace the placeholder passwords in $ENV_FILE, then run again." >&2
   exit 1
 fi
+
+# Passwords stay in the env file. Compose interpolates $ only in variables
+# referenced from the compose file, so those are loaded separately.
+eval "$(
+  python3 - "$ENV_FILE" <<'PY'
+import sys
+from pathlib import Path
+
+wanted = {"ROOT", "POSTGRES_DB", "POSTGRES_USER", "NEXTCLOUD_ADMIN_USER"}
+for line in Path(sys.argv[1]).read_text().splitlines():
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    key, value = line.split("=", 1)
+    if key not in wanted:
+        continue
+    quote = "'"
+    escaped = value.replace(quote, quote + "\\'" + quote)
+    print(f"export {key}={quote}{escaped}{quote}")
+PY
+)"
 
 admin_user="$(
   python3 - "$ENV_FILE" <<'PY'
@@ -54,7 +74,7 @@ Admin user: ${admin_user}
 After the first start finishes, create the app password:
 
   cd "$DIR"
-  docker compose -f docker-compose.local.yml --env-file nextcloud.local.env exec -u www-data nextcloud php occ user:auth-tokens:add ${admin_user} ai_app
+  docker compose -f docker-compose.local.yml exec -u www-data nextcloud php occ user:auth-tokens:add ${admin_user} ai_app
 
 Put these lines in .env.dev (the token is the value occ prints):
 
