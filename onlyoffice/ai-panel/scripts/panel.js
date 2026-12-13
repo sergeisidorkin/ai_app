@@ -81,6 +81,7 @@
       .then(function (payload) {
         if (!payload.ok) {
           stopPoll();
+          setBusy(false);
           setStatus(payload.error || "Ошибка запроса.");
           return;
         }
@@ -91,6 +92,7 @@
         }
         stopPoll();
         byId("cancel").disabled = true;
+        setBusy(false);
         var ready = payload.status === "done" && state.answer;
         byId("replace").disabled = !ready;
         byId("insert").disabled = !ready;
@@ -100,6 +102,7 @@
       })
       .catch(function (error) {
         stopPoll();
+        setBusy(false);
         setStatus(error.message || "Нет ответа от приложения.");
       });
   }
@@ -109,12 +112,18 @@
     state.timer = 0;
   }
 
+  function setBusy(busy) {
+    ["send", "shorten", "summarize", "translate"].forEach(function (id) {
+      byId(id).disabled = busy;
+    });
+  }
+
   function send(preset) {
     if (!state.userToken) {
       setStatus("Сначала нажмите «Подключить» и войдите как сотрудник.");
       return;
     }
-    byId("send").disabled = true;
+    setBusy(true);
     selectedText().then(function (selection) {
       return resolveDocument().then(function () {
         return api("/office/dsh/turns/", {
@@ -123,8 +132,8 @@
         });
       });
     }).then(function (payload) {
-      byId("send").disabled = false;
       if (!payload.ok) {
+        setBusy(false);
         setStatus(payload.error || "Запрос не принят.");
         return;
       }
@@ -138,7 +147,7 @@
       state.timer = window.setInterval(poll, 2000);
       poll();
     }).catch(function (error) {
-      byId("send").disabled = false;
+      setBusy(false);
       setStatus(error.message || "Запрос не отправлен.");
     });
   }

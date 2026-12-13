@@ -105,12 +105,15 @@ class DshSessionClient:
             raise DshSessionError("Не задан DSH_SESSION_API_URL.")
         if not self.token:
             raise DshSessionError("Нет launch-token DSH. Откройте web-профиль, чтобы он записал web-launch.url.")
-        response = self.http.get(
-            f"{self.base_url}/",
-            params={"token": self.token},
-            allow_redirects=False,
-            timeout=30,
-        )
+        try:
+            response = self.http.get(
+                f"{self.base_url}/",
+                params={"token": self.token},
+                allow_redirects=False,
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            raise DshSessionError("DSH недоступен: соединение прервано или истекло время ожидания.") from exc
         if response.status_code not in (200, 303):
             raise DshSessionError(f"DSH не принял launch-token (HTTP {response.status_code}).")
         self._authed = True
@@ -118,16 +121,19 @@ class DshSessionClient:
     def _call(self, method, request):
         self.ensure_auth()
         rpc_id = str(uuid.uuid4())
-        response = self.http.post(
-            f"{self.base_url}/api/{method}",
-            json={
-                "type": "client-request",
-                "rpcId": rpc_id,
-                "method": method,
-                "payload": {"args": {"request": request}},
-            },
-            timeout=120,
-        )
+        try:
+            response = self.http.post(
+                f"{self.base_url}/api/{method}",
+                json={
+                    "type": "client-request",
+                    "rpcId": rpc_id,
+                    "method": method,
+                    "payload": {"args": {"request": request}},
+                },
+                timeout=120,
+            )
+        except requests.RequestException as exc:
+            raise DshSessionError("DSH недоступен: соединение прервано или истекло время ожидания.") from exc
         if response.status_code == 401:
             raise DshSessionError("DSH отклонил сессию: нужна повторная авторизация launch-token.")
         if response.status_code >= 400:

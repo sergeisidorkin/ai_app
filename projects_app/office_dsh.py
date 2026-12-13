@@ -14,10 +14,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import signing
+from django.db import IntegrityError, transaction
 
 from checklists_app.models import ProjectWorkspace
 from core.dsh_session import DshSessionClient, DshSessionError
 from projects_app.office_dsh_models import OfficeDshChat, OfficeDshTurn
+from projects_app.office_dsh_mount import attach_project_workspace_to_dsh
 
 USER_SALT = "office-dsh-user"
 DOCUMENT_SALT = "office-dsh-document"
@@ -127,6 +129,10 @@ def resolve_document(user, document_urls):
 
 def start_turn(user, workspace, file_key, prompt, selection, preset, client=None):
     _require_ready_member(user, workspace)
+    mounted = attach_project_workspace_to_dsh(workspace, preserve_on_failure=True)
+    if not mounted.ok:
+        raise OfficeDshError("Корень DSH не смонтирован: " + mounted.message, 502)
+    workspace.refresh_from_db()
     _require_project_cwd(workspace)
     text = build_prompt(prompt, selection, preset)
     chat, _created = OfficeDshChat.objects.get_or_create(
@@ -134,25 +140,39 @@ def start_turn(user, workspace, file_key, prompt, selection, preset, client=None
         user=user,
         file_key=file_key,
     )
-    if chat.turns.filter(status=OfficeDshTurn.STATUS_RUNNING).exists():
-        raise OfficeDshError("Предыдущий запрос ещё выполняется.", 409)
+    turn = _reserve_running_turn(chat, text, selection)
     session = client or DshSessionClient()
     try:
         if not chat.dsh_session_id:
             chat.dsh_session_id = session.create(workspace.dsh_cwd)
             chat.save(update_fields=["dsh_session_id"])
-        baseline = session.max_seq(chat.dsh_session_id)
+        turn.baseline_seq = session.max_seq(chat.dsh_session_id)
+        turn.save(update_fields=["baseline_seq", "updated_at"])
         session.prompt(chat.dsh_session_id, text)
     except DshSessionError as exc:
+        turn.status = OfficeDshTurn.STATUS_ERROR
+        turn.error = str(exc)
+        turn.save(update_fields=["status", "error", "updated_at"])
         raise OfficeDshError(str(exc), 502) from exc
-    turn = OfficeDshTurn.objects.create(
-        chat=chat,
-        status=OfficeDshTurn.STATUS_RUNNING,
-        prompt=text,
-        selection=(selection or "")[:200000],
-        baseline_seq=baseline,
-    )
     return turn
+
+
+def _reserve_running_turn(chat, text, selection):
+    """One running turn per chat, reserved before any DSH call."""
+    try:
+        with transaction.atomic():
+            OfficeDshChat.objects.select_for_update().get(pk=chat.pk)
+            if chat.turns.filter(status=OfficeDshTurn.STATUS_RUNNING).exists():
+                raise OfficeDshError("Предыдущий запрос ещё выполняется.", 409)
+            return OfficeDshTurn.objects.create(
+                chat=chat,
+                status=OfficeDshTurn.STATUS_RUNNING,
+                prompt=text,
+                selection=(selection or "")[:200000],
+                baseline_seq=0,
+            )
+    except IntegrityError as exc:
+        raise OfficeDshError("Предыдущий запрос ещё выполняется.", 409) from exc
 
 
 def refresh_turn(turn, client=None):

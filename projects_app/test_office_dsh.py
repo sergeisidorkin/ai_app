@@ -4,21 +4,24 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import requests
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 
 from checklists_app.models import ProjectWorkspace
-from core.dsh_session import DshSessionClient, PageSnapshot, assistant_text_after
+from core.dsh_session import DshSessionClient, DshSessionError, PageSnapshot, assistant_text_after
 from nextcloud_app.workspace import create_basic_project_workspace_stream
 from projects_app.models import ProjectRegistration
 from projects_app.office_dsh import (
     OfficeDshError,
     issue_document_token,
     issue_user_token,
+    refresh_turn,
     resolve_document,
     start_turn,
     turn_for_token,
 )
+from projects_app.office_dsh_models import OfficeDshTurn
 from projects_app.office_dsh_mount import attach_project_workspace_to_dsh
 from yandexdisk_app.workspace import WorkspaceResult
 
@@ -126,6 +129,15 @@ class DshSessionContractTests(TestCase):
 
 class OfficeDshBridgeTests(TestCase):
     def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        script = Path(self.tmp.name) / "ok.sh"
+        _script(script, "#!/bin/sh\necho \"CONTAINER_CWD=/mnt/dsh-projects/$2\"\n")
+        self.mount_settings = override_settings(
+            OFFICE_DSH_MOUNT_SUDO=False,
+            OFFICE_DSH_MOUNT_SCRIPT=str(script),
+            OFFICE_DSH_ENV_FILE="",
+        )
+        self.mount_settings.enable()
         self.staff = User.objects.create_user("dsh-staff", password="secret", is_staff=True)
         self.other = User.objects.create_user("dsh-other", password="secret", is_staff=True)
         self.outsider = User.objects.create_user("dsh-outsider", password="secret", is_staff=False)
@@ -152,6 +164,10 @@ class OfficeDshBridgeTests(TestCase):
             disk_path="/Projects/Legacy",
             created_by=self.staff,
         )
+
+    def tearDown(self):
+        self.mount_settings.disable()
+        self.tmp.cleanup()
 
     def test_old_workspace_is_not_ready(self):
         self.assertFalse(self.old.dsh_ready)
@@ -208,12 +224,66 @@ class OfficeDshBridgeTests(TestCase):
             turn_for_token(foreign, turn.pk)
         self.assertEqual(caught.exception.status, 404)
 
-    def test_shared_workspace_root_is_refused(self):
+    def test_turn_remounts_before_opening_a_session(self):
         self.workspace.dsh_cwd = "/workspace"
         self.workspace.save(update_fields=["dsh_cwd"])
+        session = FakeSession()
+        start_turn(self.staff, self.workspace, "d" * 64, "вопрос", "", "", client=session)
+        self.workspace.refresh_from_db()
+        expected = "/mnt/dsh-projects/" + self.workspace.dsh_mount_token
+        self.assertEqual(self.workspace.dsh_cwd, expected)
+        self.assertEqual(session.cwds, [expected])
+
+    def test_failed_remount_does_not_open_a_session(self):
+        script = Path(self.tmp.name) / "fail.sh"
+        _script(script, "#!/bin/sh\necho 'davfs refused' >&2\nexit 1\n")
+        session = FakeSession()
+        with override_settings(OFFICE_DSH_MOUNT_SCRIPT=str(script)):
+            with self.assertRaises(OfficeDshError) as caught:
+                start_turn(self.staff, self.workspace, "e" * 64, "вопрос", "", "", client=session)
+        self.assertEqual(caught.exception.status, 502)
+        self.assertEqual(session.cwds, [])
+        self.assertFalse(OfficeDshTurn.objects.filter(status=OfficeDshTurn.STATUS_RUNNING).exists())
+        self.workspace.refresh_from_db()
+        self.assertTrue(self.workspace.dsh_ready)
+        self.assertEqual(self.workspace.dsh_cwd, "/mnt/dsh-projects/" + ("a" * 32))
+
+    def test_second_turn_waits_until_the_running_one_finishes(self):
+        start_turn(self.staff, self.workspace, "f" * 64, "первый", "", "", client=FakeSession())
+        second = FakeSession()
         with self.assertRaises(OfficeDshError) as caught:
-            start_turn(self.staff, self.workspace, "a" * 64, "вопрос", "", "", client=FakeSession())
+            start_turn(self.staff, self.workspace, "f" * 64, "второй", "", "", client=second)
         self.assertEqual(caught.exception.status, 409)
+        self.assertEqual(second.cwds, [])
+        self.assertEqual(OfficeDshTurn.objects.filter(status=OfficeDshTurn.STATUS_RUNNING).count(), 1)
+
+    def test_dsh_failure_releases_the_running_turn(self):
+        class DownSession(FakeSession):
+            def prompt(self, session_id, text):
+                raise DshSessionError("DSH недоступен: соединение прервано или истекло время ожидания.")
+
+        with self.assertRaises(OfficeDshError):
+            start_turn(self.staff, self.workspace, "g" * 64, "вопрос", "", "", client=DownSession())
+        self.assertFalse(OfficeDshTurn.objects.filter(status=OfficeDshTurn.STATUS_RUNNING).exists())
+        turn = OfficeDshTurn.objects.get()
+        self.assertEqual(turn.status, OfficeDshTurn.STATUS_ERROR)
+        again = start_turn(self.staff, self.workspace, "g" * 64, "ещё раз", "", "", client=FakeSession())
+        self.assertEqual(again.status, OfficeDshTurn.STATUS_RUNNING)
+
+    def test_poll_transport_error_marks_the_turn_failed(self):
+        turn = start_turn(self.staff, self.workspace, "h" * 64, "вопрос", "", "", client=FakeSession())
+
+        class DownHttp:
+            def get(self, *args, **kwargs):
+                raise requests.Timeout("timed out")
+
+            def post(self, *args, **kwargs):
+                raise requests.ConnectionError("down")
+
+        client = DshSessionClient(base_url="http://127.0.0.1:3080", http=DownHttp(), token="launch")
+        updated = refresh_turn(turn, client=client)
+        self.assertEqual(updated.status, OfficeDshTurn.STATUS_ERROR)
+        self.assertIn("недоступен", updated.error)
 
     @patch("projects_app.office_dsh.DshSessionClient", FakeSession)
     def test_http_turn_returns_the_polled_answer(self):

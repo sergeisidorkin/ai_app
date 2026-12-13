@@ -46,3 +46,12 @@ class OfficeDshTurn(models.Model):
     baseline_seq = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["chat"],
+                condition=models.Q(status="running"),
+                name="office_dsh_one_running_turn",
+            )
+        ]

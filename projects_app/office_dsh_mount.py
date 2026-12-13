@@ -43,13 +43,29 @@ def _parse_cwd(stdout):
     return ""
 
 
-def attach_project_workspace_to_dsh(workspace):
-    """Mount workspace.disk_path and mark the row ready. Does not touch older rows unless called."""
+def attach_project_workspace_to_dsh(workspace, *, preserve_on_failure=False):
+    """Mount workspace.disk_path and mark the row ready. Does not touch older rows unless called.
+
+    A later turn calls this again. davfs mounts do not survive a reboot, while
+    dsh_ready stays true. The script is idempotent when the mount is already
+    present and recreates it when the mountpoint is empty. preserve_on_failure
+    leaves the stored root in place so the next turn can try again.
+    """
+
+    def fail(message, *, clear_cwd=False):
+        if preserve_on_failure and workspace.dsh_ready:
+            return MountResult(False, message)
+        workspace.dsh_ready = False
+        fields = ["dsh_ready"]
+        if clear_cwd:
+            workspace.dsh_cwd = ""
+            fields.append("dsh_cwd")
+        workspace.save(update_fields=fields)
+        return MountResult(False, message)
+
     disk_path = (workspace.disk_path or "").strip()
     if not disk_path.startswith("/") or ".." in disk_path.split("/"):
-        workspace.dsh_ready = False
-        workspace.save(update_fields=["dsh_ready"])
-        return MountResult(False, "Путь рабочего пространства не годится для монтирования.")
+        return fail("Путь рабочего пространства не годится для монтирования.")
 
     token = (workspace.dsh_mount_token or "").strip()
     if len(token) != 32:
@@ -60,9 +76,7 @@ def attach_project_workspace_to_dsh(workspace):
     try:
         command = _command(token, disk_path)
     except MountError as exc:
-        workspace.dsh_ready = False
-        workspace.save(update_fields=["dsh_ready"])
-        return MountResult(False, str(exc))
+        return fail(str(exc))
 
     try:
         completed = subprocess.run(
@@ -73,17 +87,12 @@ def attach_project_workspace_to_dsh(workspace):
             timeout=180,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        workspace.dsh_ready = False
-        workspace.save(update_fields=["dsh_ready"])
-        return MountResult(False, f"Не удалось запустить монтирование: {exc}")
+        return fail(f"Не удалось запустить монтирование: {exc}")
 
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or "").strip().splitlines()
         message = detail[-1] if detail else f"скрипт завершился с кодом {completed.returncode}"
-        workspace.dsh_ready = False
-        workspace.dsh_cwd = ""
-        workspace.save(update_fields=["dsh_ready", "dsh_cwd"])
-        return MountResult(False, message)
+        return fail(message, clear_cwd=True)
 
     cwd = _parse_cwd(completed.stdout)
     if not cwd:
