@@ -60,9 +60,9 @@ if [[ "$ready" -ne 1 ]]; then
 fi
 
 install_plugin() {
-  local guid="$1"
+  local folder="$1"
   local src="$2"
-  local remote="/var/www/onlyoffice/documentserver/sdkjs-plugins/${guid}"
+  local remote="/var/www/onlyoffice/documentserver/sdkjs-plugins/${folder}"
   docker exec "$CONTAINER" mkdir -p "$remote"
   docker cp "$src/." "$CONTAINER:$remote/"
   docker exec "$CONTAINER" bash -lc "cd '$remote' && \
@@ -71,10 +71,15 @@ install_plugin() {
     mkdir -p scripts && \
     for js in scripts/*.js; do gzip -c -n \"\$js\" > \"\$js.gz\"; done && \
     chmod -R a+rX ."
-  curl --globoff --fail --silent --show-error "http://127.0.0.1:8092/sdkjs-plugins/${guid}/config.json" >/dev/null
+  curl --globoff --fail --silent --show-error "http://127.0.0.1:8092/sdkjs-plugins/${folder}/config.json" >/dev/null
 }
 
-install_plugin "$AI_GUID" "$ROOT/onlyoffice/ai-panel"
+# The editor caches plugin files for a year. A new folder name is a new URL,
+# so the panel picks up the script without a stale copy of the old button.
+AI_STAMP="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()[:8])' "$ROOT/onlyoffice/ai-panel/scripts/panel.js")"
+AI_FOLDER="${AI_GUID}-${AI_STAMP}"
+docker exec "$CONTAINER" find /var/www/onlyoffice/documentserver/sdkjs-plugins -mindepth 1 -maxdepth 1 -type d -name "${AI_GUID}*" -exec rm -rf {} +
+install_plugin "$AI_FOLDER" "$ROOT/onlyoffice/ai-panel"
 install_plugin "$STYLES_GUID" "$ROOT/onlyoffice/styles-panel"
 echo "Plugins are served"
 
@@ -126,5 +131,5 @@ cat <<EOF
 Local OnlyOffice: http://127.0.0.1:8092
 Local Nextcloud:  http://127.0.0.1:8091
 The Nextcloud connector uses this Document Server.
-Open a docx from the local Nextcloud. The project panel still calls https://imcmontanai.ru.
+Open a docx from the local Nextcloud. The project panel calls http://127.0.0.1:8000.
 EOF
