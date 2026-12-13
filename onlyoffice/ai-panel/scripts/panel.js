@@ -38,10 +38,10 @@
 
   function connect() {
     var origin = window.location.origin;
+    // Без размеров это обычная вкладка: у всплывающего окна браузер прячет кнопку закрытия.
     var popup = window.open(
       BRIDGE + "/office/dsh/bootstrap/?origin=" + encodeURIComponent(origin),
-      "office-dsh-connect",
-      "width=480,height=640"
+      "office-dsh-connect"
     );
     if (!popup) setStatus("Браузер заблокировал окно входа.");
   }

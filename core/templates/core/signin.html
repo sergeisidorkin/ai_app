@@ -69,6 +69,9 @@
 
       <form method="post" action="{% url 'login' %}">
         {% csrf_token %}
+        {% if "/office/dsh/bootstrap/" in redirect_field_value %}
+          <button type="button" id="plugin-close" class="btn btn-outline-secondary w-100 mb-3">Закрыть</button>
+        {% endif %}
 
         {% if form.non_field_errors %}
           <div class="alert alert-danger py-2">
@@ -115,6 +118,10 @@
     <script>
       (function () {
         var form = document.querySelector("form");
+        var closeButton = document.getElementById("plugin-close");
+        if (closeButton) {
+          closeButton.addEventListener("click", function () { window.close(); });
+        }
         var nextInput = document.querySelector('input[name="next"]');
         var nextUrl = nextInput && nextInput.value || "";
         if (!form || !window.opener || nextUrl.indexOf("/office/dsh/bootstrap/") !== 0) return;

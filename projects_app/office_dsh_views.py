@@ -1,6 +1,7 @@
 """HTTP endpoints for the OnlyOffice project panel. JSON routes use a bearer token."""
 
 import json
+from html import escape
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
@@ -55,10 +56,20 @@ def _turn_payload(turn):
     }
 
 
+def _plugin_page(body):
+    return (
+        "<!DOCTYPE html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+        "<title>Подключение панели</title></head><body>"
+        f"{body}"
+        "<p><button type=\"button\" onclick=\"window.close()\">Закрыть</button></p>"
+        "</body></html>"
+    )
+
+
 def _plugin_denial(request, message):
     if request.GET.get("format") == "json":
         return JsonResponse({"ok": False, "error": message}, status=403)
-    return HttpResponseForbidden(message)
+    return HttpResponseForbidden(_plugin_page(f"<p>{escape(message)}</p>"))
 
 
 @login_required
@@ -78,11 +89,8 @@ def office_dsh_bootstrap(request):
         )
     payload = json.dumps({"type": "office-dsh-user", "token": token})
     target = json.dumps(origin)
-    html = f"""<!DOCTYPE html>
-<html lang="ru">
-<head><meta charset="utf-8"><title>Подключение панели</title></head>
-<body>
-<p>Панель OnlyOffice подключена. Это окно можно закрыть.</p>
+    html = _plugin_page(
+        f"""<p>Панель OnlyOffice подключена. Это окно можно закрыть.</p>
 <script>
 var payload = {payload};
 var target = {target};
@@ -90,10 +98,8 @@ if (window.opener) {{
   window.opener.postMessage(payload, target);
 }}
 window.setTimeout(function () {{ window.close(); }}, 400);
-</script>
-</body>
-</html>
-"""
+</script>"""
+    )
     return HttpResponse(html)
 
 

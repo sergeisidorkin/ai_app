@@ -193,6 +193,7 @@ class OfficeDshBridgeTests(TestCase):
         self.assertEqual(opened.status_code, 200)
         self.assertEqual(opened["Cross-Origin-Opener-Policy"], "unsafe-none")
         self.assertContains(opened, "office-dsh-user")
+        self.assertContains(opened, "Закрыть")
 
     def test_signin_returns_to_plugin_bootstrap(self):
         origin = "http://127.0.0.1:8092"
@@ -200,6 +201,9 @@ class OfficeDshBridgeTests(TestCase):
         page = self.client.get("/accounts/login/", {"next": next_url})
         self.assertContains(page, 'name="next"')
         self.assertContains(page, origin)
+        self.assertContains(page, 'id="plugin-close"')
+        plain = self.client.get("/accounts/login/")
+        self.assertNotContains(plain, 'id="plugin-close"')
         logged_in = self.client.post(
             "/accounts/login/",
             {"username": "dsh-staff", "password": "secret", "next": next_url},
@@ -234,6 +238,7 @@ class OfficeDshBridgeTests(TestCase):
             {"origin": "https://office.imcmontanai.ru"},
         )
         self.assertEqual(response.status_code, 403)
+        self.assertContains(response, "Закрыть", status_code=403)
         denied = self.client.post(
             "/office/dsh/resolve/",
             data=json.dumps({"document_urls": ["https://cloud.example/Projects/Alpha/doc.docx"]}),
