@@ -63,14 +63,19 @@ if [[ "$installed" -ne 1 ]]; then
   exit 1
 fi
 
-font_present() {
+font_in_container() {
   local base="$1"
-  docker exec "$CONTAINER" bash -lc \
-    "test -f '/usr/share/fonts/truetype/msttcorefonts/$base' || test -f '/usr/share/fonts/truetype/custom/$base'"
+  local dir="$2"
+  docker exec "$CONTAINER" test -f "/usr/share/fonts/truetype/$dir/$base"
 }
 
-missing_font=0
+# Fonts already in the image are indexed by that image. Fonts we copy into
+# custom/ are recorded only after documentserver-generate-allfonts.sh succeeds,
+# so a failed indexing run is retried.
+FONT_INDEX="/var/www/onlyoffice/Data/extra-fonts.indexed"
 font_count=0
+need_copy=0
+pending=()
 if [[ -d "$FONT_HOST" ]]; then
   for font in "$FONT_HOST"/*; do
     [[ -f "$font" ]] || continue
@@ -79,21 +84,35 @@ if [[ -d "$FONT_HOST" ]]; then
       *) continue ;;
     esac
     font_count=$((font_count + 1))
-    if ! font_present "$(basename "$font")"; then
-      missing_font=1
-      break
+    base="$(basename "$font")"
+    if font_in_container "$base" msttcorefonts; then
+      continue
+    fi
+    pending+=("$base")
+    if ! font_in_container "$base" custom; then
+      need_copy=1
     fi
   done
 fi
 if [[ "$font_count" -eq 0 ]]; then
   echo "OnlyOffice extra fonts are not staged in $FONT_HOST"
-elif [[ "$missing_font" -eq 1 ]]; then
-  echo "Copying extra fonts into $CONTAINER"
-  docker exec "$CONTAINER" mkdir -p /usr/share/fonts/truetype/custom
-  docker cp "$FONT_HOST/." "$CONTAINER:/usr/share/fonts/truetype/custom/"
-  docker exec "$CONTAINER" chmod -R a+rX /usr/share/fonts/truetype/custom
-  docker exec "$CONTAINER" /usr/bin/documentserver-generate-allfonts.sh
-  echo "OnlyOffice extra fonts indexed"
-else
+elif [[ "${#pending[@]}" -eq 0 ]]; then
   echo "OnlyOffice extra fonts already present"
+else
+  if [[ "$need_copy" -eq 1 ]]; then
+    echo "Copying extra fonts into $CONTAINER"
+    docker exec "$CONTAINER" mkdir -p /usr/share/fonts/truetype/custom
+    docker cp "$FONT_HOST/." "$CONTAINER:/usr/share/fonts/truetype/custom/"
+    docker exec "$CONTAINER" chmod -R a+rX /usr/share/fonts/truetype/custom
+  fi
+  expected="$(printf '%s\n' "${pending[@]}" | sort)"
+  current="$(docker exec "$CONTAINER" cat "$FONT_INDEX" 2>/dev/null || true)"
+  if [[ "$current" == "$expected" ]]; then
+    echo "OnlyOffice extra fonts already indexed"
+  else
+    echo "Indexing extra fonts in $CONTAINER"
+    docker exec "$CONTAINER" /usr/bin/documentserver-generate-allfonts.sh
+    printf '%s\n' "$expected" | docker exec -i "$CONTAINER" tee "$FONT_INDEX" >/dev/null
+    echo "OnlyOffice extra fonts indexed"
+  fi
 fi
