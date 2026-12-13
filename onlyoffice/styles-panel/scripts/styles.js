@@ -279,6 +279,45 @@
       return "";
     }
 
+    function latinFromStyle(internal, themeFonts) {
+      try {
+        var fonts = internal && internal.gb && internal.gb.Mb;
+        if (!fonts) return "";
+        return ownLatin({
+          hAnsi: fonts.ui && fonts.ui.za,
+          ascii: fonts.rg && fonts.rg.za,
+          hAnsiTheme: fonts.jF,
+          asciiTheme: fonts.XE
+        }, themeFonts);
+      } catch (e) {
+        return "";
+      }
+    }
+
+    function resolvedLatin(style, themeFonts) {
+      var chain = [];
+      var guard = [];
+      var current = style && style.hf;
+      while (current && guard.length < 8 && guard.indexOf(current) < 0) {
+        guard.push(current);
+        chain.push(current);
+        var parent = null;
+        try {
+          if (current.Gl != null && current.Gl !== "" && current.Ba && current.Ba.hf) {
+            parent = current.Ba.hf[current.Gl];
+          }
+        } catch (e) {}
+        if (!parent || parent === current) break;
+        current = parent;
+      }
+      var font = "";
+      for (var i = chain.length - 1; i >= 0; i--) {
+        var own = latinFromStyle(chain[i], themeFonts);
+        if (own) font = own;
+      }
+      return font || themeFonts.minor;
+    }
+
     function isMarkFont(name) {
       var key = String(name || "").toLowerCase();
       return key === "symbol" || key === "webdings" || key.indexOf("wingdings") === 0;
@@ -407,11 +446,6 @@
       return "";
     }
 
-    function parentKey(data) {
-      if (!data || data.basedOn == null || data.basedOn === "") return "";
-      return String(data.basedOn);
-    }
-
     var doc = Api.GetDocument();
     var themeFonts = themeFontsOf(doc);
     var styles = doc.GetAllStyles();
@@ -427,35 +461,9 @@
       seen[name] = true;
       var data = styleJson(style);
       var preview = previewOf(style, data);
-      items.push({
-        name: name,
-        styleId: data.styleId == null ? "" : String(data.styleId),
-        basedOn: parentKey(data),
-        fonts: (data.rPr && data.rPr.rFonts) || null,
-        preview: preview
-      });
-    }
-    var byKey = {};
-    for (var k = 0; k < items.length; k++) {
-      if (items[k].styleId) byKey[items[k].styleId] = items[k];
-      if (items[k].name) byKey["name:" + items[k].name] = items[k];
-    }
-    function inheritedFont(item, depth) {
-      var own = ownLatin(item.fonts, themeFonts);
-      if (own) return own;
-      if (depth > 8) return themeFonts.minor;
-      var parent = item.basedOn && (byKey[item.basedOn] || byKey["name:" + item.basedOn]);
-      if (parent && parent !== item) return inheritedFont(parent, depth + 1);
-      return themeFonts.minor;
-    }
-    for (var r = 0; r < items.length; r++) {
-      items[r].preview.font = inheritedFont(items[r], 0);
-      if (items[r].preview.marker && !isMarkFont(items[r].preview.markerFont)) {
-        items[r].preview.markerFont = items[r].preview.font;
-      }
-      delete items[r].basedOn;
-      delete items[r].styleId;
-      delete items[r].fonts;
+      preview.font = resolvedLatin(style, themeFonts);
+      if (preview.marker && !isMarkFont(preview.markerFont)) preview.markerFont = preview.font;
+      items.push({ name: name, preview: preview });
     }
     var current = "";
     try {
