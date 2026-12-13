@@ -1,0 +1,22 @@
+{
+  "name": "Проект",
+  "guid": "asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}",
+  "baseUrl": "",
+  "variations": [
+    {
+      "description": "Вопрос к документам рабочего пространства проекта",
+      "url": "index.html",
+      "icons": "resources/img/icon%scale%(100|200).png",
+      "isViewer": false,
+      "EditorsSupport": ["word"],
+      "isVisual": true,
+      "isModal": false,
+      "isInsideMode": true,
+      "initDataType": "none",
+      "initData": "",
+      "isUpdateOleOnResize": false,
+      "buttons": [],
+      "type": "panel"
+    }
+  ]
+}

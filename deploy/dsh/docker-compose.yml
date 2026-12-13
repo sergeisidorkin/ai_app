@@ -42,6 +42,14 @@ services:
       # Shared with Django checklist sort: host .../workspace/sort-runs <-> /workspace/sort-runs
       - "${ROOT:-./data}/workspace:/workspace"
       - "${ROOT:-./data}/skills:/home/node/.dsh/skills"
+      # One davfs mount per new project. The host directory is rshared so mounts
+      # made after the container starts show up here. Session cwd is one token
+      # directory, never this whole tree and never /workspace.
+      - type: bind
+        source: ${ROOT:-./data}/project-mounts
+        target: /mnt/dsh-projects
+        bind:
+          propagation: rshared
     working_dir: /workspace
     pids_limit: 256
 

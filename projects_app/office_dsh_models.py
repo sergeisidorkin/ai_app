@@ -1,0 +1,48 @@
+import uuid
+
+from django.conf import settings
+from django.db import models
+
+
+class OfficeDshChat(models.Model):
+    """One DSH session for a staff user, a project workspace, and a document."""
+
+    workspace = models.ForeignKey(
+        "checklists_app.ProjectWorkspace",
+        on_delete=models.CASCADE,
+        related_name="office_dsh_chats",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="office_dsh_chats",
+    )
+    file_key = models.CharField(max_length=64)
+    dsh_session_id = models.CharField(max_length=128, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "user", "file_key"],
+                name="office_dsh_chat_workspace_user_file",
+            )
+        ]
+
+
+class OfficeDshTurn(models.Model):
+    STATUS_RUNNING = "running"
+    STATUS_DONE = "done"
+    STATUS_ERROR = "error"
+    STATUS_CANCELLED = "cancelled"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    chat = models.ForeignKey(OfficeDshChat, on_delete=models.CASCADE, related_name="turns")
+    status = models.CharField(max_length=16, default=STATUS_RUNNING)
+    prompt = models.TextField()
+    selection = models.TextField(blank=True, default="")
+    answer = models.TextField(blank=True, default="")
+    error = models.TextField(blank=True, default="")
+    baseline_seq = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)

@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views
+from . import office_dsh_views, views
 
 urlpatterns = [
     path("projects/partial/", views.projects_partial, name="projects_partial"),
@@ -152,4 +152,14 @@ urlpatterns = [
 
     path("projects/work/deps/", views.work_deps, name="work_deps"),
     path("projects/identifier-for-country/", views.identifier_for_country, name="identifier_for_country"),
+
+    path("office/dsh/bootstrap/", office_dsh_views.office_dsh_bootstrap, name="office_dsh_bootstrap"),
+    path("office/dsh/resolve/", office_dsh_views.office_dsh_resolve, name="office_dsh_resolve"),
+    path("office/dsh/turns/", office_dsh_views.office_dsh_start, name="office_dsh_start"),
+    path("office/dsh/turns/<uuid:turn_id>/", office_dsh_views.office_dsh_turn, name="office_dsh_turn"),
+    path(
+        "office/dsh/turns/<uuid:turn_id>/cancel/",
+        office_dsh_views.office_dsh_cancel,
+        name="office_dsh_cancel",
+    ),
 ]

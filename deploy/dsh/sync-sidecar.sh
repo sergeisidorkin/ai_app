@@ -38,6 +38,7 @@ FILES=(
   sync-sidecar.sh
   container-healthcheck.sh
   dsh-healthcheck.sh
+  mount-project-webdav.sh
   settings.yaml.example
   settings.ollama.yaml.example
   branding/brand.yaml
@@ -87,7 +88,7 @@ for rel in "${FILES[@]}"; do
 done
 chmod 0755 "$DSH_ROOT/apply-brand.sh" "$DSH_ROOT/sync-sidecar.sh" \
   "$DSH_ROOT/docker-entrypoint.sh" "$DSH_ROOT/container-healthcheck.sh" \
-  "$DSH_ROOT/dsh-healthcheck.sh" 2>/dev/null || true
+  "$DSH_ROOT/dsh-healthcheck.sh" "$DSH_ROOT/mount-project-webdav.sh" 2>/dev/null || true
 
 if [[ -f "$FAVICON" ]]; then
   mkdir -p "$DSH_ROOT/branding"

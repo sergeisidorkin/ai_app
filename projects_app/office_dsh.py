@@ -1,0 +1,319 @@
+"""Staff bridge from the OnlyOffice panel to one DSH session per document.
+
+The plugin sends a document URL, never a workspace path. The bridge matches that
+URL to the longest ready ProjectWorkspace.disk_path, then hands the plugin a
+signed token. Every later turn checks the token again and opens the session
+only in that workspace's mount.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core import signing
+
+from checklists_app.models import ProjectWorkspace
+from core.dsh_session import DshSessionClient, DshSessionError
+from projects_app.office_dsh_models import OfficeDshChat, OfficeDshTurn
+
+USER_SALT = "office-dsh-user"
+DOCUMENT_SALT = "office-dsh-document"
+
+PRESETS = {
+    "shorten": "Сократи выделенный фрагмент. Сохрани смысл, термины и числа.",
+    "summarize": "Кратко перескажи выделенный фрагмент.",
+    "translate": (
+        "Переведи выделенный фрагмент на русский. "
+        "Если он уже на русском, переведи на английский."
+    ),
+}
+
+_PATH_AFTER = "/\\?#&"
+
+
+class OfficeDshError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+def issue_user_token(user):
+    return signing.dumps({"uid": user.pk}, salt=USER_SALT)
+
+
+def read_user_token(token):
+    user = _user_from_token(token, USER_SALT, settings.OFFICE_DSH_USER_TOKEN_TTL)
+    return user
+
+
+def issue_document_token(user, workspace, file_key):
+    return signing.dumps(
+        {"uid": user.pk, "project_id": workspace.project_id, "file_key": file_key},
+        salt=DOCUMENT_SALT,
+    )
+
+
+def read_document_token(token):
+    data = _loads(token, DOCUMENT_SALT, settings.OFFICE_DSH_DOCUMENT_TOKEN_TTL)
+    user = _staff_user(data.get("uid"))
+    try:
+        project_id = int(data.get("project_id"))
+    except (TypeError, ValueError) as exc:
+        raise OfficeDshError("Токен документа не содержит проект.", 401) from exc
+    file_key = str(data.get("file_key") or "")
+    if len(file_key) != 64:
+        raise OfficeDshError("Токен документа не содержит файл.", 401)
+    workspace = (
+        ProjectWorkspace.objects.select_related("project", "created_by")
+        .filter(project_id=project_id)
+        .first()
+    )
+    if workspace is None:
+        raise OfficeDshError("Рабочее пространство не найдено.", 404)
+    _require_ready_member(user, workspace)
+    return user, workspace, file_key
+
+
+def user_can_use_workspace(user, workspace):
+    if not getattr(user, "is_active", False) or not getattr(user, "is_staff", False):
+        return False
+    if getattr(user, "is_superuser", False):
+        return True
+    if workspace.created_by_id and workspace.created_by_id == user.pk:
+        return True
+    project = workspace.project
+    from nextcloud_app.workspace import (
+        _confirmed_project_performer_users,
+        _project_permission_editor_employees,
+        _resolve_project_manager_employee,
+    )
+
+    manager = _resolve_project_manager_employee(project)
+    if manager is not None and getattr(manager, "user_id", None) == user.pk:
+        return True
+    for employee in _project_permission_editor_employees(project, manager):
+        if getattr(employee, "user_id", None) == user.pk:
+            return True
+    return any(member.pk == user.pk for member in _confirmed_project_performer_users(project))
+
+
+def resolve_document(user, document_urls):
+    if not getattr(user, "is_staff", False) or not getattr(user, "is_active", False):
+        raise OfficeDshError("Плагин доступен только сотрудникам.", 403)
+    urls = [str(item or "")[:4000] for item in (document_urls or []) if str(item or "").strip()]
+    if not urls:
+        raise OfficeDshError("Плагин не передал адрес документа.", 400)
+    match = _longest_ready_match(urls[:20])
+    if match is None:
+        raise OfficeDshError(
+            "Документ не лежит в готовом рабочем пространстве проекта. "
+            "Плагин обслуживает только пространства, созданные после установки корня DSH.",
+            404,
+        )
+    workspace, file_key = match
+    if not user_can_use_workspace(user, workspace):
+        raise OfficeDshError("Нет доступа к рабочему пространству этого документа.", 403)
+    _require_project_cwd(workspace)
+    return {
+        "document_token": issue_document_token(user, workspace, file_key),
+        "project_id": workspace.project_id,
+        "file_key": file_key,
+    }
+
+
+def start_turn(user, workspace, file_key, prompt, selection, preset, client=None):
+    _require_ready_member(user, workspace)
+    _require_project_cwd(workspace)
+    text = build_prompt(prompt, selection, preset)
+    chat, _created = OfficeDshChat.objects.get_or_create(
+        workspace=workspace,
+        user=user,
+        file_key=file_key,
+    )
+    if chat.turns.filter(status=OfficeDshTurn.STATUS_RUNNING).exists():
+        raise OfficeDshError("Предыдущий запрос ещё выполняется.", 409)
+    session = client or DshSessionClient()
+    try:
+        if not chat.dsh_session_id:
+            chat.dsh_session_id = session.create(workspace.dsh_cwd)
+            chat.save(update_fields=["dsh_session_id"])
+        baseline = session.max_seq(chat.dsh_session_id)
+        session.prompt(chat.dsh_session_id, text)
+    except DshSessionError as exc:
+        raise OfficeDshError(str(exc), 502) from exc
+    turn = OfficeDshTurn.objects.create(
+        chat=chat,
+        status=OfficeDshTurn.STATUS_RUNNING,
+        prompt=text,
+        selection=(selection or "")[:200000],
+        baseline_seq=baseline,
+    )
+    return turn
+
+
+def refresh_turn(turn, client=None):
+    if turn.status != OfficeDshTurn.STATUS_RUNNING:
+        return turn
+    session = client or DshSessionClient()
+    try:
+        snapshot = session.page(turn.chat.dsh_session_id, turn.baseline_seq)
+    except DshSessionError as exc:
+        turn.status = OfficeDshTurn.STATUS_ERROR
+        turn.error = str(exc)
+        turn.save(update_fields=["status", "error", "updated_at"])
+        return turn
+    turn.answer = snapshot.text
+    if snapshot.done:
+        turn.status = OfficeDshTurn.STATUS_DONE
+    turn.save(update_fields=["answer", "status", "updated_at"])
+    return turn
+
+
+def cancel_turn(turn, client=None):
+    if turn.status != OfficeDshTurn.STATUS_RUNNING:
+        return turn
+    session = client or DshSessionClient()
+    try:
+        session.cancel(turn.chat.dsh_session_id)
+    except DshSessionError as exc:
+        turn.status = OfficeDshTurn.STATUS_ERROR
+        turn.error = str(exc)
+        turn.save(update_fields=["status", "error", "updated_at"])
+        return turn
+    turn.status = OfficeDshTurn.STATUS_CANCELLED
+    turn.save(update_fields=["status", "updated_at"])
+    return turn
+
+
+def build_prompt(prompt, selection, preset):
+    preset_text = PRESETS.get(preset or "", "")
+    typed = (prompt or "").strip()
+    if preset_text and typed:
+        question = preset_text + "\n\n" + typed
+    else:
+        question = preset_text or typed
+    if not question:
+        raise OfficeDshError("Введите вопрос или выберите действие.", 400)
+    parts = [
+        "Работай только с файлами текущего каталога. Это рабочее пространство одного проекта. "
+        "Не выходи в другие каталоги.",
+        question,
+    ]
+    selected = (selection or "").strip()
+    if selected:
+        parts.append("Выделенный фрагмент:\n" + selected[:200000])
+    return "\n\n".join(parts)
+
+
+def turn_for_token(token, turn_id):
+    user, workspace, file_key = read_document_token(token)
+    turn = (
+        OfficeDshTurn.objects.select_related("chat", "chat__workspace", "chat__user")
+        .filter(
+            pk=turn_id,
+            chat__user=user,
+            chat__workspace=workspace,
+            chat__file_key=file_key,
+        )
+        .first()
+    )
+    if turn is None:
+        raise OfficeDshError("Запрос не найден.", 404)
+    return turn
+
+
+def _require_ready_member(user, workspace):
+    if not user_can_use_workspace(user, workspace):
+        raise OfficeDshError("Нет доступа к рабочему пространству этого документа.", 403)
+    if not workspace.dsh_ready:
+        raise OfficeDshError("Корень DSH для этого пространства не готов.", 409)
+
+
+def _require_project_cwd(workspace):
+    root = (getattr(settings, "OFFICE_DSH_CONTAINER_MOUNT_ROOT", "") or "/mnt/dsh-projects").rstrip("/")
+    token = (workspace.dsh_mount_token or "").strip()
+    cwd = (workspace.dsh_cwd or "").rstrip("/")
+    expected = f"{root}/{token}"
+    if len(token) != 32 or cwd != expected:
+        raise OfficeDshError("Каталог сессии не является корнем этого проекта.", 409)
+
+
+def _longest_ready_match(document_urls):
+    rows = list(ProjectWorkspace.objects.filter(dsh_ready=True).select_related("project", "created_by"))
+    rows.sort(key=lambda row: len((row.disk_path or "").rstrip("/")), reverse=True)
+    texts = list(_url_texts(document_urls))
+    for workspace in rows:
+        disk_path = (workspace.disk_path or "").rstrip("/")
+        relative = _relative_inside(texts, disk_path)
+        if relative is None:
+            continue
+        file_key = hashlib.sha256(relative.encode()).hexdigest()
+        return workspace, file_key
+    return None
+
+
+def _relative_inside(texts, disk_path):
+    if not disk_path.startswith("/") or ".." in disk_path.split("/"):
+        return None
+    for text in texts:
+        start = 0
+        while True:
+            index = text.find(disk_path, start)
+            if index < 0:
+                break
+            end = index + len(disk_path)
+            after = text[end] if end < len(text) else "/"
+            # disk_path already starts with "/", so that slash is the segment boundary.
+            if after in _PATH_AFTER:
+                relative = text[end:].lstrip("/\\")
+                for stop in ("?", "#", "&"):
+                    relative = relative.split(stop, 1)[0]
+                return relative
+            start = index + 1
+    return None
+
+
+def _url_texts(document_urls):
+    seen = set()
+    for raw in document_urls:
+        candidates = [raw, unquote(raw)]
+        parsed = urlsplit(raw)
+        if parsed.path:
+            candidates.append(unquote(parsed.path))
+        for values in parse_qs(parsed.query, keep_blank_values=False).values():
+            candidates.extend(unquote(value) for value in values)
+        for candidate in candidates:
+            if candidate and candidate not in seen:
+                seen.add(candidate)
+                yield candidate
+
+
+def _user_from_token(token, salt, max_age):
+    data = _loads(token, salt, max_age)
+    return _staff_user(data.get("uid"))
+
+
+def _staff_user(user_id):
+    User = get_user_model()
+    user = User.objects.filter(pk=user_id, is_active=True, is_staff=True).first()
+    if user is None:
+        raise OfficeDshError("Сессия плагина недействительна.", 401)
+    return user
+
+
+def _loads(token, salt, max_age):
+    if not token:
+        raise OfficeDshError("Нет токена.", 401)
+    try:
+        data = signing.loads(token, salt=salt, max_age=max_age)
+    except signing.SignatureExpired as exc:
+        raise OfficeDshError("Срок токена истёк.", 401) from exc
+    except signing.BadSignature as exc:
+        raise OfficeDshError("Токен не принят.", 401) from exc
+    if not isinstance(data, dict):
+        raise OfficeDshError("Токен не принят.", 401)
+    return data
