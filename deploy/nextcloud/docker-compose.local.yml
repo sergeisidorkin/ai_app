@@ -1,0 +1,131 @@
+# Local Nextcloud for the developer machine. The production file
+# docker-compose.yml stays on HTTPS and /opt/nextcloud.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command:
+      - postgres
+      - -c
+      - max_connections=100
+      - -c
+      - idle_session_timeout=30min
+      - -c
+      - idle_in_transaction_session_timeout=5min
+    env_file:
+      - nextcloud.local.env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - "${ROOT}/postgres:/var/lib/postgresql/data"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  redis:
+    image: redis:alpine
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - "${ROOT}/redis:/data"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  nextcloud:
+    image: nextcloud:apache
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    init: true
+    env_file:
+      - nextcloud.local.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8091:80"
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST: redis
+      NEXTCLOUD_ADMIN_USER: ${NEXTCLOUD_ADMIN_USER}
+      NEXTCLOUD_ADMIN_PASSWORD: ${NEXTCLOUD_ADMIN_PASSWORD}
+      NEXTCLOUD_TRUSTED_DOMAINS: 127.0.0.1
+      NEXTCLOUD_DATA_DIR: /var/www/html/data
+      TRUSTED_PROXIES: 127.0.0.1
+      OVERWRITEHOST: 127.0.0.1:8091
+      OVERWRITEPROTOCOL: http
+      OVERWRITECLIURL: http://127.0.0.1:8091
+      PHP_MEMORY_LIMIT: 512M
+      PHP_UPLOAD_LIMIT: 1024M
+    volumes:
+      - "${ROOT}/html:/var/www/html"
+      - "${ROOT}/data:/var/www/html/data"
+      - "./apache-mpm-prefork.conf:/etc/apache2/mods-available/mpm_prefork.conf:ro"
+      - "./nextcloud-container-healthcheck.php:/usr/local/bin/nextcloud-container-healthcheck.php:ro"
+      - "./php-session-locks.ini:/usr/local/etc/php/conf.d/zz-session-locks.ini:ro"
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "php", "/usr/local/bin/nextcloud-container-healthcheck.php"]
+      interval: 30s
+      timeout: 8s
+      retries: 12
+      start_period: 60s
+
+  cron:
+    image: nextcloud:apache
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    entrypoint: /cron.sh
+    env_file:
+      - nextcloud.local.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REDIS_HOST: redis
+      NEXTCLOUD_TRUSTED_DOMAINS: 127.0.0.1
+      NEXTCLOUD_DATA_DIR: /var/www/html/data
+      TRUSTED_PROXIES: 127.0.0.1
+      OVERWRITEHOST: 127.0.0.1:8091
+      OVERWRITEPROTOCOL: http
+      OVERWRITECLIURL: http://127.0.0.1:8091
+      PHP_MEMORY_LIMIT: 512M
+      PHP_UPLOAD_LIMIT: 1024M
+    volumes:
+      - "${ROOT}/html:/var/www/html"
+      - "${ROOT}/data:/var/www/html/data"
