@@ -238,15 +238,56 @@
       return {};
     }
 
-    function fontFromJson(data) {
-      var fonts = data && data.rPr && data.rPr.rFonts;
-      if (!fonts) return "";
-      if (fonts.ascii) return fonts.ascii;
-      if (fonts.hAnsi) return fonts.hAnsi;
-      var theme = fonts.asciiTheme || fonts.hAnsiTheme || "";
-      if (/^major/i.test(theme)) return "+mj-lt";
-      if (/^minor/i.test(theme)) return "+mn-lt";
+    function themeKind(token) {
+      if (typeof token === "number" && token >= 0 && token <= 7) return token <= 3 ? "major" : "minor";
+      var value = String(token == null ? "" : token);
+      if (!value) return "";
+      if (/^major/i.test(value) || value.indexOf("+mj") === 0) return "major";
+      if (/^minor/i.test(value) || value.indexOf("+mn") === 0) return "minor";
+      if (/^[0-7]$/.test(value)) return Number(value) <= 3 ? "major" : "minor";
       return "";
+    }
+
+    function findThemeMap(doc) {
+      try {
+        var node = doc.Document && doc.Document.sE && doc.Document.sE();
+        for (var depth = 0; node && depth < 4; depth++) {
+          if (node.vea && (node.vea["+mj-lt"] || node.vea.majorHAnsi || node.vea["+mn-lt"])) return node.vea;
+          if (node.oq) {
+            node = node.oq;
+            continue;
+          }
+          if (node.uh) {
+            node = node.uh;
+            continue;
+          }
+          break;
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    function themeFace(map, kind) {
+      var major = (map && (map["+mj-lt"] || map.majorHAnsi || map.majorAscii)) || "Cambria";
+      var minor = (map && (map["+mn-lt"] || map.minorHAnsi || map.minorAscii)) || "Calibri";
+      if (kind === "major") return major;
+      if (kind === "minor") return minor;
+      return "";
+    }
+
+    function faceOf(data, explicit, map) {
+      var fonts = (data && data.rPr && data.rPr.rFonts) || {};
+      var kind = themeKind(fonts.hAnsiTheme || fonts.asciiTheme || "");
+      if (!kind) kind = themeKind(explicit);
+      var fromTheme = themeFace(map, kind);
+      if (fromTheme) return fromTheme;
+      if (explicit && !themeKind(explicit)) return String(explicit).trim();
+      return fonts.hAnsi || fonts.ascii || "";
+    }
+
+    function isMarkFont(name) {
+      var key = String(name || "").toLowerCase();
+      return key === "symbol" || key === "webdings" || key.indexOf("wingdings") === 0;
     }
 
     function previewOf(style, data) {
@@ -273,7 +314,7 @@
           if (textPr.GetColor) preview.color = cssColor(textPr.GetColor());
         }
       } catch (e) {}
-      if (!preview.font) preview.font = fontFromJson(data);
+      preview.font = faceOf(data, preview.font, themeMap);
       var marker = markerOf(data);
       preview.marker = marker.text;
       preview.markerFont = marker.font;
@@ -344,8 +385,7 @@
         if (!level) return empty;
         var format = level.numFmt && level.numFmt.val || "";
         if (!format || format === "none") return empty;
-        var fonts = level.rPr && level.rPr.rFonts;
-        var font = fonts ? (fonts.ascii || fonts.hAnsi || "") : "";
+        var font = faceOf(level, "", themeMap);
         if (format === "bullet") {
           var bullet = level.lvlText || "•";
           if (bullet.charCodeAt(0) >= 0xF000) bullet = "•";
@@ -386,6 +426,7 @@
     }
 
     var doc = Api.GetDocument();
+    var themeMap = findThemeMap(doc);
     var styles = doc.GetAllStyles();
     var items = [];
     var seen = {};
@@ -400,18 +441,8 @@
       var data = styleJson(style);
       items.push({ name: name, basedOn: basedOnName(data), preview: previewOf(style, data) });
     }
-    var minorFont = "Calibri";
-    var majorFont = "Cambria";
-    try {
-      var defaults = doc.GetDefaultTextPr && doc.GetDefaultTextPr();
-      var defaultFont = defaults && defaults.GetFontFamily && realFont(defaults.GetFontFamily());
-      if (defaultFont) minorFont = defaultFont;
-    } catch (e) {}
-    for (var h = 0; h < items.length; h++) {
-      if (String(items[h].name).toLowerCase() === "heading 1" && realFont(items[h].preview.font)) {
-        majorFont = realFont(items[h].preview.font);
-      }
-    }
+    var minorFont = themeFace(themeMap, "minor");
+    var majorFont = themeFace(themeMap, "major");
     function inheritedFont(item, depth) {
       var own = resolveTheme(item.preview.font, majorFont, minorFont);
       if (own) return own;
@@ -423,6 +454,9 @@
     }
     for (var r = 0; r < items.length; r++) {
       items[r].preview.font = inheritedFont(items[r], 0);
+      if (items[r].preview.marker && !isMarkFont(items[r].preview.markerFont)) {
+        items[r].preview.markerFont = items[r].preview.font;
+      }
       delete items[r].basedOn;
     }
     var current = "";
