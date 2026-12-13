@@ -68,7 +68,6 @@ PY
 admin_user="${admin_user:-admin}"
 
 if [[ "$APP_PASSWORD" -eq 1 ]]; then
-  export NC_PASS
   NC_PASS="$(
     python3 - "$ENV_FILE" <<'PY'
 import sys
@@ -79,11 +78,17 @@ for line in Path(sys.argv[1]).read_text().splitlines():
         break
 PY
   )"
+  export NC_PASS
   if [[ -z "${NC_PASS}" ]]; then
     echo "NEXTCLOUD_ADMIN_PASSWORD is empty in $ENV_FILE" >&2
     exit 1
   fi
-  docker exec -e NC_PASS -u www-data nextcloud-nextcloud-1 \
+  container_id="$("${COMPOSE[@]}" ps -q nextcloud | head -n 1)"
+  if [[ -z "$container_id" ]]; then
+    echo "Local Nextcloud is not running. Start it with ./scripts/dev_nextcloud_up.sh first." >&2
+    exit 1
+  fi
+  docker exec -e NC_PASS -u www-data "$container_id" \
     php occ user:auth-tokens:add --password-from-env --name=ai_app -n "$admin_user" --no-warnings
   unset NC_PASS
   exit 0
