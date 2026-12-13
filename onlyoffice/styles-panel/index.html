@@ -5,66 +5,103 @@
   <title>Стили</title>
   <script type="text/javascript" src="./../v1/plugins.js"></script>
   <script type="text/javascript" src="./../v1/plugins-ui.js"></script>
+  <link rel="stylesheet" href="./../v1/plugins.css">
   <style>
     html, body {
       margin: 0;
       height: 100%;
       background: #fff;
-      color: #111827;
-      font: 13px/1.35 -apple-system, "Segoe UI", sans-serif;
+      color: #444444;
+      font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+      font-size: 11px;
     }
-    body { display: flex; flex-direction: column; }
-    header {
+    body {
+      display: flex;
+      flex-direction: column;
+    }
+    .toolbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 12px 6px;
-      font-weight: 600;
+      gap: 8px;
+      padding: 8px 10px;
+      border-bottom: 1px solid #cbcbcb;
+      background: #fff;
+    }
+    .option {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0;
+      color: #444444;
+      font-size: 11px;
+      font-weight: normal;
+      cursor: pointer;
+      user-select: none;
     }
     button.refresh {
-      border: 0;
-      background: transparent;
-      color: #2563eb;
-      cursor: pointer;
-      font: inherit;
+      flex: 0 0 auto;
+      padding: 0 8px;
     }
     #status {
-      min-height: 1.2em;
-      padding: 0 12px 6px;
-      color: #6b7280;
-      font-size: 12px;
+      display: none;
+      padding: 8px 12px 0;
+      color: #666666;
+      font-size: 11px;
     }
+    #status.visible { display: block; }
     #list {
       overflow: auto;
       flex: 1;
-      padding: 0 8px 12px;
+      margin: 0;
+      padding: 4px 0 8px;
     }
     .style {
       display: block;
       width: 100%;
-      margin: 0 0 4px;
-      padding: 7px 8px;
-      border: 1px solid transparent;
-      border-radius: 6px;
-      background: #f3f4f6;
-      color: inherit;
+      margin: 0;
+      padding: 5px 12px;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      color: #444444;
       text-align: left;
       cursor: pointer;
-      font: inherit;
+      font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+      font-size: 11px;
+      line-height: 16px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
-    .style.current {
-      border-color: #2563eb;
-      background: #eff6ff;
+    .style:hover { background: #d8dadc; }
+    .style.current { background: #d8dadc; }
+    #list.look { padding-top: 6px; }
+    #list.look .style {
+      width: calc(100% - 20px);
+      margin: 0 10px 4px;
+      padding: 6px 8px;
+      min-height: 28px;
+      border: 1px solid #cfcfcf;
+      border-radius: 2px;
+      background: #fff;
+      line-height: 1.2;
     }
-    .style:hover { background: #e5e7eb; }
-    .style.current:hover { background: #dbeafe; }
+    #list.look .style:hover { background: #f7f7f7; }
+    #list.look .style.current {
+      border-color: #848484;
+      background: #f7f7f7;
+    }
   </style>
 </head>
 <body>
-  <header>
-    <span>Стили</span>
-    <button class="refresh" id="refresh" type="button">Обновить</button>
-  </header>
+  <div class="toolbar">
+    <label class="option" for="show-look">
+      <input id="show-look" class="form-control" type="checkbox">
+      <span>Показывать оформление</span>
+    </label>
+    <button class="refresh btn-text-default" id="refresh" type="button">Обновить</button>
+  </div>
   <div id="status">Загрузка…</div>
   <div id="list"></div>
   <script src="scripts/styles.js"></script>

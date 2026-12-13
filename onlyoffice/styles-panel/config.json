@@ -5,7 +5,7 @@
     "en": "Styles"
   },
   "guid": "asc.{8F3C1A20-6B4E-4D91-9C2A-5E7B0D11A6F4}",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "baseUrl": "",
   "variations": [
     {
@@ -15,7 +15,7 @@
         "en": "Left panel with document styles for DOCX."
       },
       "url": "index.html",
-      "icons": ["resources/img/icon.png", "resources/img/icon@2x.png"],
+      "icons": "resources/img/icon%state%(normal|active)%scale%(100|200).png",
       "isViewer": false,
       "EditorsSupport": ["word"],
       "isVisual": true,
