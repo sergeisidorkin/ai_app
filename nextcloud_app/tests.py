@@ -993,6 +993,22 @@ class NextcloudWorkspaceTests(TestCase):
             project_manager="Иванов Иван Иванович",
             project_manager_prs_id=self.manager_person.formatted_id,
         )
+        # These tests cover the Nextcloud folder. The DSH mount is a separate step.
+        self._dsh_mount = patch(
+            "projects_app.office_dsh_mount.attach_project_workspace_to_dsh",
+            side_effect=self._mark_dsh_mount_ready,
+        )
+        self._dsh_mount.start()
+        self.addCleanup(self._dsh_mount.stop)
+
+    @staticmethod
+    def _mark_dsh_mount_ready(workspace, preserve_on_failure=False):
+        token = (workspace.dsh_mount_token or "").strip() or ("a" * 32)
+        workspace.dsh_mount_token = token
+        workspace.dsh_cwd = f"/mnt/dsh-projects/{token}"
+        workspace.dsh_ready = True
+        workspace.save(update_fields=["dsh_mount_token", "dsh_cwd", "dsh_ready"])
+        return Mock(ok=True, message=workspace.dsh_cwd)
 
     def _create_direction_head(self, direction_name="Горное дело"):
         company = GroupMember.objects.create(
