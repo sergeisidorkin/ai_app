@@ -81,8 +81,39 @@
 
   function cssFont(family) {
     var name = String(family || "").trim();
-    if (!name || name.charAt(0) === "+") return "";
-    return '"' + name.replace(/"/g, "") + '", "Helvetica Neue", Helvetica, Arial, sans-serif';
+    if (!name) return "";
+    if (name.charAt(0) === "+" || /^major/i.test(name) || /^minor/i.test(name)) {
+      name = /mn|minor/i.test(name) ? "Calibri" : "Cambria";
+    }
+    var key = name.toLowerCase();
+    var stacks = {
+      "calibri": '"Calibri", "Carlito", Arial, sans-serif',
+      "calibri light": '"Calibri Light", "Calibri", "Carlito", Arial, sans-serif',
+      "carlito": '"Carlito", "Calibri", Arial, sans-serif',
+      "cambria": '"Cambria", "Caladea", "Times New Roman", Times, serif',
+      "caladea": '"Caladea", "Cambria", "Times New Roman", Times, serif',
+      "times new roman": '"Times New Roman", Times, serif',
+      "liberation serif": '"Liberation Serif", "Times New Roman", Times, serif',
+      "georgia": 'Georgia, "Times New Roman", serif',
+      "palatino linotype": '"Palatino Linotype", Palatino, serif',
+      "book antiqua": '"Book Antiqua", Palatino, serif',
+      "garamond": 'Garamond, "Times New Roman", serif',
+      "constantia": 'Constantia, "Cambria", serif',
+      "arial": 'Arial, "Liberation Sans", sans-serif',
+      "liberation sans": '"Liberation Sans", Arial, sans-serif',
+      "verdana": 'Verdana, Arial, sans-serif',
+      "tahoma": 'Tahoma, Arial, sans-serif',
+      "trebuchet ms": '"Trebuchet MS", Arial, sans-serif',
+      "segoe ui": '"Segoe UI", Arial, sans-serif',
+      "comic sans ms": '"Comic Sans MS", cursive',
+      "courier new": '"Courier New", Courier, monospace',
+      "liberation mono": '"Liberation Mono", "Courier New", monospace',
+      "consolas": 'Consolas, "Courier New", monospace',
+      "symbol": "Symbol, sans-serif",
+      "wingdings": "Wingdings, sans-serif"
+    };
+    if (stacks[key]) return stacks[key];
+    return '"' + name.replace(/"/g, "") + '", sans-serif';
   }
 
   function previewPx(points) {
@@ -130,8 +161,23 @@
       var button = document.createElement("button");
       button.type = "button";
       button.className = "style" + (item.name === currentName ? " current" : "");
-      button.textContent = labelFor(item.name);
-      if (showLook) applyLook(button, item);
+      var preview = item.preview || {};
+      var name = document.createElement("span");
+      name.className = "name";
+      name.textContent = labelFor(item.name);
+      if (showLook && preview.marker) {
+        var marker = document.createElement("span");
+        marker.className = "marker";
+        marker.textContent = preview.marker;
+        var markerFamily = cssFont(preview.markerFont);
+        if (markerFamily) marker.style.fontFamily = markerFamily;
+        var markerSize = previewPx(preview.size);
+        if (markerSize) marker.style.fontSize = markerSize;
+        if (preview.color) marker.style.color = preview.color;
+        button.appendChild(marker);
+      }
+      button.appendChild(name);
+      if (showLook) applyLook(name, item);
       button.addEventListener("click", function () {
         applyStyle(item.name);
       });
@@ -174,7 +220,36 @@
       return size >= 16 ? size / 2 : size;
     }
 
-    function previewOf(style) {
+    function themeToken(name) {
+      var value = String(name || "").trim();
+      if (!value) return "";
+      if (value.charAt(0) === "+" || /^major/i.test(value) || /^minor/i.test(value)) return value;
+      return "";
+    }
+
+    function realFont(name) {
+      return themeToken(name) ? "" : String(name || "").trim();
+    }
+
+    function styleJson(style) {
+      try {
+        if (style.ToJSON) return JSON.parse(style.ToJSON(true)) || {};
+      } catch (e) {}
+      return {};
+    }
+
+    function fontFromJson(data) {
+      var fonts = data && data.rPr && data.rPr.rFonts;
+      if (!fonts) return "";
+      if (fonts.ascii) return fonts.ascii;
+      if (fonts.hAnsi) return fonts.hAnsi;
+      var theme = fonts.asciiTheme || fonts.hAnsiTheme || "";
+      if (/^major/i.test(theme)) return "+mj-lt";
+      if (/^minor/i.test(theme)) return "+mn-lt";
+      return "";
+    }
+
+    function previewOf(style, data) {
       var preview = {
         font: "",
         size: 0,
@@ -182,20 +257,114 @@
         italic: false,
         underline: false,
         strike: false,
-        color: ""
+        color: "",
+        marker: "",
+        markerFont: ""
       };
       try {
         var textPr = style.GetTextPr && style.GetTextPr();
-        if (!textPr) return preview;
-        if (textPr.GetFontFamily) preview.font = textPr.GetFontFamily() || "";
-        if (textPr.GetFontSize) preview.size = fontPoints(textPr.GetFontSize());
-        if (textPr.GetBold) preview.bold = enabled(textPr.GetBold());
-        if (textPr.GetItalic) preview.italic = enabled(textPr.GetItalic());
-        if (textPr.GetUnderline) preview.underline = enabled(textPr.GetUnderline());
-        if (textPr.GetStrikeout) preview.strike = enabled(textPr.GetStrikeout());
-        if (textPr.GetColor) preview.color = cssColor(textPr.GetColor());
+        if (textPr) {
+          if (textPr.GetFontFamily) preview.font = textPr.GetFontFamily() || "";
+          if (textPr.GetFontSize) preview.size = fontPoints(textPr.GetFontSize());
+          if (textPr.GetBold) preview.bold = enabled(textPr.GetBold());
+          if (textPr.GetItalic) preview.italic = enabled(textPr.GetItalic());
+          if (textPr.GetUnderline) preview.underline = enabled(textPr.GetUnderline());
+          if (textPr.GetStrikeout) preview.strike = enabled(textPr.GetStrikeout());
+          if (textPr.GetColor) preview.color = cssColor(textPr.GetColor());
+        }
       } catch (e) {}
+      if (!preview.font) preview.font = fontFromJson(data);
+      var marker = markerOf(data);
+      preview.marker = marker.text;
+      preview.markerFont = marker.font;
       return preview;
+    }
+
+    function formatNumber(value, format) {
+      var number = value > 0 ? value : 1;
+      if (format === "upperLetter" || format === "lowerLetter") {
+        var letters = "";
+        var rest = number;
+        while (rest > 0) {
+          rest -= 1;
+          letters = String.fromCharCode(65 + (rest % 26)) + letters;
+          rest = Math.floor(rest / 26);
+        }
+        return format === "lowerLetter" ? letters.toLowerCase() : letters;
+      }
+      if (format === "upperRoman" || format === "lowerRoman") {
+        var map = [[1000, "m"], [900, "cm"], [500, "d"], [400, "cd"], [100, "c"], [90, "xc"], [50, "l"], [40, "xl"], [10, "x"], [9, "ix"], [5, "v"], [4, "iv"], [1, "i"]];
+        var roman = "";
+        var left = number > 3999 ? 3999 : number;
+        for (var i = 0; i < map.length; i++) {
+          while (left >= map[i][0]) {
+            roman += map[i][1];
+            left -= map[i][0];
+          }
+        }
+        return format === "upperRoman" ? roman.toUpperCase() : roman;
+      }
+      var text = String(number);
+      if (format === "decimalZero" && text.length < 2) text = "0" + text;
+      return text;
+    }
+
+    function levelByIndex(levels, index) {
+      if (!levels) return null;
+      for (var i = 0; i < levels.length; i++) {
+        var level = levels[i];
+        if (!level) continue;
+        if (typeof level.ilvl === "number" && level.ilvl === index) return level;
+      }
+      return levels[index] || null;
+    }
+
+    function markerOf(data) {
+      var empty = { text: "", font: "" };
+      try {
+        var numPr = data && data.pPr && data.pPr.numPr;
+        var numbering = data && data.numbering;
+        if (!numPr || !numbering || numbering.num == null) return empty;
+        var numDef = numbering.num[numPr.numId];
+        if (!numDef && numbering.num) numDef = numbering.num[String(numPr.numId)];
+        if (!numDef) return empty;
+        var abstractId = numDef.abstractNumId;
+        var abstractNum = numbering.abstractNum && (numbering.abstractNum[abstractId] || numbering.abstractNum[String(abstractId)]);
+        var levels = abstractNum && abstractNum.lvl;
+        var index = typeof numPr.ilvl === "number" ? numPr.ilvl : 0;
+        var level = levelByIndex(levels, index);
+        var startOverride = null;
+        var overrides = numDef.lvlOverride || [];
+        for (var i = 0; i < overrides.length; i++) {
+          var override = overrides[i];
+          if (!override || override.ilvl !== index) continue;
+          if (override.lvl) level = override.lvl;
+          if (typeof override.startOverride === "number") startOverride = override.startOverride;
+        }
+        if (!level) return empty;
+        var format = level.numFmt && level.numFmt.val || "";
+        if (!format || format === "none") return empty;
+        var fonts = level.rPr && level.rPr.rFonts;
+        var font = fonts ? (fonts.ascii || fonts.hAnsi || "") : "";
+        if (format === "bullet") {
+          var bullet = level.lvlText || "•";
+          if (bullet.charCodeAt(0) >= 0xF000) bullet = "•";
+          return { text: bullet, font: font };
+        }
+        var template = level.lvlText || "%" + (index + 1) + ".";
+        var text = template.replace(/%([1-9])/g, function (_, digit) {
+          var levelIndex = parseInt(digit, 10) - 1;
+          var source = levelByIndex(levels, levelIndex) || {};
+          var sourceFormat = source.numFmt && source.numFmt.val || "decimal";
+          var start = levelIndex === index && startOverride != null
+            ? startOverride
+            : (typeof source.start === "number" ? source.start : 1);
+          return formatNumber(start, sourceFormat);
+        });
+        return { text: text, font: font || "" };
+      } catch (e) {
+        return empty;
+      }
     }
 
     function styleType(style) {
@@ -203,6 +372,17 @@
         if (style.GetType) return String(style.GetType() || "").toLowerCase();
       } catch (e) {}
       return "";
+    }
+
+    function basedOnName(data) {
+      var basedOn = data && data.basedOn;
+      return typeof basedOn === "string" ? basedOn : "";
+    }
+
+    function resolveTheme(font, major, minor) {
+      var token = themeToken(font);
+      if (!token) return realFont(font);
+      return /mn|minor/i.test(token) ? minor : major;
     }
 
     var doc = Api.GetDocument();
@@ -217,7 +397,33 @@
       var name = style.GetName();
       if (!name || seen[name]) continue;
       seen[name] = true;
-      items.push({ name: name, preview: previewOf(style) });
+      var data = styleJson(style);
+      items.push({ name: name, basedOn: basedOnName(data), preview: previewOf(style, data) });
+    }
+    var minorFont = "Calibri";
+    var majorFont = "Cambria";
+    try {
+      var defaults = doc.GetDefaultTextPr && doc.GetDefaultTextPr();
+      var defaultFont = defaults && defaults.GetFontFamily && realFont(defaults.GetFontFamily());
+      if (defaultFont) minorFont = defaultFont;
+    } catch (e) {}
+    for (var h = 0; h < items.length; h++) {
+      if (String(items[h].name).toLowerCase() === "heading 1" && realFont(items[h].preview.font)) {
+        majorFont = realFont(items[h].preview.font);
+      }
+    }
+    function inheritedFont(item, depth) {
+      var own = resolveTheme(item.preview.font, majorFont, minorFont);
+      if (own) return own;
+      if (!item.basedOn || depth > 6) return minorFont;
+      for (var n = 0; n < items.length; n++) {
+        if (items[n].name === item.basedOn) return inheritedFont(items[n], depth + 1);
+      }
+      return minorFont;
+    }
+    for (var r = 0; r < items.length; r++) {
+      items[r].preview.font = inheritedFont(items[r], 0);
+      delete items[r].basedOn;
     }
     var current = "";
     try {
