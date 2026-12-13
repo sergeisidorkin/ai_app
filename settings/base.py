@@ -215,6 +215,10 @@ EMAIL_VERIFICATION_CODE_TTL = 30 * 60  # 30 minutes
 # Дополнительные разрешённые пути (префиксы), доступные без авторизации
 ENFORCE_LOGIN_EXEMPT = (
     "/health/",
+    # Панель OnlyOffice ходит с bearer-токеном и без cookie сессии.
+    # Страница /office/dsh/bootstrap/ остаётся за логином.
+    "/office/dsh/resolve/",
+    "/office/dsh/turns/",
     "/gdrive/",
     "/onedrive/",
     "/yadisk/",
@@ -494,6 +498,22 @@ DSH_SORT_MAX_REFINEMENT_DEPTH = env.int("DSH_SORT_MAX_REFINEMENT_DEPTH", default
 DSH_SORT_WORKER_LEASE_SECONDS = env.int("DSH_SORT_WORKER_LEASE_SECONDS", default=120)
 DSH_SORT_WORKER_HEARTBEAT_SECONDS = env.int("DSH_SORT_WORKER_HEARTBEAT_SECONDS", default=30)
 DSH_SORT_WORKER_VERIFY_BURST = env.int("DSH_SORT_WORKER_VERIFY_BURST", default=1)
+DSH_SESSION_API_URL = env("DSH_SESSION_API_URL", default="http://127.0.0.1:3080")
+DSH_SESSION_PAGE_THROUGH_SEQ = env.int("DSH_SESSION_PAGE_THROUGH_SEQ", default=2147483647)
+OFFICE_DSH_BRIDGE_ORIGIN = env("OFFICE_DSH_BRIDGE_ORIGIN", default="https://imcmontanai.ru")
+OFFICE_DSH_PLUGIN_ORIGINS = env.list(
+    "OFFICE_DSH_PLUGIN_ORIGINS",
+    default=["https://office.imcmontanai.ru"],
+)
+OFFICE_DSH_USER_TOKEN_TTL = env.int("OFFICE_DSH_USER_TOKEN_TTL", default=12 * 60 * 60)
+OFFICE_DSH_DOCUMENT_TOKEN_TTL = env.int("OFFICE_DSH_DOCUMENT_TOKEN_TTL", default=2 * 60 * 60)
+OFFICE_DSH_MOUNT_SCRIPT = env("OFFICE_DSH_MOUNT_SCRIPT", default="/opt/dsh/mount-project-webdav.sh")
+OFFICE_DSH_MOUNT_SUDO = env.bool("OFFICE_DSH_MOUNT_SUDO", default=True)
+OFFICE_DSH_ENV_FILE = env(
+    "OFFICE_DSH_ENV_FILE",
+    default="/home/sergei/ai_appdir/env/prod.env",
+)
+OFFICE_DSH_CONTAINER_MOUNT_ROOT = env("OFFICE_DSH_CONTAINER_MOUNT_ROOT", default="/mnt/dsh-projects")
 DSH_SORT_LOCAL_ROOTS = tuple(
     root
     for root in env.list("DSH_SORT_LOCAL_ROOTS", default=[])

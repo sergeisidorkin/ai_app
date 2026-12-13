@@ -265,7 +265,9 @@ def create_basic_project_workspace_stream(
         yield WorkspaceResult(False, str(exc))
         return
 
-    ProjectWorkspace.objects.update_or_create(
+    from projects_app.office_dsh_mount import attach_project_workspace_to_dsh
+
+    workspace, _created = ProjectWorkspace.objects.update_or_create(
         project=project,
         defaults={
             "disk_path": project_path,
@@ -273,9 +275,18 @@ def create_basic_project_workspace_stream(
             "created_by": user,
         },
     )
-
+    mount = attach_project_workspace_to_dsh(workspace)
     storage_label = get_primary_cloud_storage_label()
-    yield WorkspaceResult(True, f"Рабочее пространство в облачном хранилище «{storage_label}» успешно создано.")
+    if not mount.ok:
+        yield WorkspaceResult(
+            False,
+            "Папка в облаке создана, но корень DSH не смонтирован: " + mount.message,
+        )
+        return
+    yield WorkspaceResult(
+        True,
+        f"Рабочее пространство в облачном хранилище «{storage_label}» создано, корень DSH готов.",
+    )
 
 
 def create_source_data_workspace_stream(

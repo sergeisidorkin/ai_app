@@ -486,6 +486,23 @@ class ProjectWorkspace(models.Model):
         related_name="created_workspaces",
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    dsh_ready = models.BooleanField(
+        "Корень DSH готов",
+        default=False,
+        help_text="Ставится только после успешного WebDAV-mount нового пространства. Старые записи остаются ложью.",
+    )
+    dsh_cwd = models.CharField(
+        "Каталог сессии DSH",
+        max_length=2048,
+        blank=True,
+        default="",
+    )
+    dsh_mount_token = models.CharField(
+        "Имя mount-каталога",
+        max_length=32,
+        blank=True,
+        default="",
+    )
 
     class Meta:
         verbose_name = "Рабочее пространство проекта"

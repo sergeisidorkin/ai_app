@@ -155,6 +155,32 @@ jobs:
               echo "DSH sidecar is not installed at $DSH_ROOT — skip"
             fi
 
+            echo "== Project WebDAV mounts for DSH =="
+            if [ -d "$DSH_ROOT" ] && [ -f "$REPO_DIR/deploy/dsh/mount-project-webdav.sh" ]; then
+              sudo mkdir -p "$DSH_ROOT/project-mounts"
+              sudo chmod 711 "$DSH_ROOT/project-mounts"
+              if ! mountpoint -q "$DSH_ROOT/project-mounts"; then
+                sudo mount --bind "$DSH_ROOT/project-mounts" "$DSH_ROOT/project-mounts" || true
+              fi
+              sudo mount --make-rshared "$DSH_ROOT/project-mounts" || echo "rshared propagation was not applied"
+              if ! command -v mount.davfs >/dev/null 2>&1; then
+                sudo DEBIAN_FRONTEND=noninteractive apt-get update -y || echo "davfs2 package list was not updated"
+                sudo DEBIAN_FRONTEND=noninteractive apt-get install -y davfs2 || echo "davfs2 was not installed"
+              fi
+              app_user="$(systemctl show -p User --value ai_app 2>/dev/null || true)"
+              if [ -z "$app_user" ]; then
+                app_user="sergei"
+              fi
+              sudo sed "s/^APP_USER /${app_user} /" \
+                "$REPO_DIR/deploy/dsh/ai-app-dsh-mount.sudoers" > /tmp/ai-app-dsh-mount.sudoers
+              sudo visudo -cf /tmp/ai-app-dsh-mount.sudoers
+              sudo install -m 0440 /tmp/ai-app-dsh-mount.sudoers /etc/sudoers.d/ai-app-dsh-mount
+              rm -f /tmp/ai-app-dsh-mount.sudoers
+            fi
+
+            echo "== OnlyOffice project panel =="
+            sudo bash "$REPO_DIR/deploy/onlyoffice/install-ai-panel.sh" "$REPO_DIR"
+
             echo "== SGLang files (do not start) =="
             SGLANG_ROOT="/opt/sglang"
             sudo mkdir -p "$SGLANG_ROOT/cache"

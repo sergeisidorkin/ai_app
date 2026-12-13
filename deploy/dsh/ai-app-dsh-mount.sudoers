@@ -1,0 +1,3 @@
+# Installed by deploy.yml as /etc/sudoers.d/ai-app-dsh-mount.
+# The placeholder APP_USER is replaced with the account that runs gunicorn.
+APP_USER ALL=(root) NOPASSWD: /opt/dsh/mount-project-webdav.sh

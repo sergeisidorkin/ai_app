@@ -2647,3 +2647,6 @@ class ContractProjectTargetFolder(models.Model):
 
     def __str__(self):
         return f"{self.user}: {self.folder_name}"
+
+
+from projects_app.office_dsh_models import OfficeDshChat, OfficeDshTurn  # noqa: E402,F401
