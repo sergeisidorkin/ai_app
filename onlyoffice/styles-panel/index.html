@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>Стили</title>
+  <script type="text/javascript" src="./../v1/plugins.js"></script>
+  <script type="text/javascript" src="./../v1/plugins-ui.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #fff;
+      color: #111827;
+      font: 13px/1.35 -apple-system, "Segoe UI", sans-serif;
+    }
+    body { display: flex; flex-direction: column; }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px 6px;
+      font-weight: 600;
+    }
+    button.refresh {
+      border: 0;
+      background: transparent;
+      color: #2563eb;
+      cursor: pointer;
+      font: inherit;
+    }
+    #status {
+      min-height: 1.2em;
+      padding: 0 12px 6px;
+      color: #6b7280;
+      font-size: 12px;
+    }
+    #list {
+      overflow: auto;
+      flex: 1;
+      padding: 0 8px 12px;
+    }
+    .style {
+      display: block;
+      width: 100%;
+      margin: 0 0 4px;
+      padding: 7px 8px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: #f3f4f6;
+      color: inherit;
+      text-align: left;
+      cursor: pointer;
+      font: inherit;
+    }
+    .style.current {
+      border-color: #2563eb;
+      background: #eff6ff;
+    }
+    .style:hover { background: #e5e7eb; }
+    .style.current:hover { background: #dbeafe; }
+  </style>
+</head>
+<body>
+  <header>
+    <span>Стили</span>
+    <button class="refresh" id="refresh" type="button">Обновить</button>
+  </header>
+  <div id="status">Загрузка…</div>
+  <div id="list"></div>
+  <script src="scripts/styles.js"></script>
+</body>
+</html>

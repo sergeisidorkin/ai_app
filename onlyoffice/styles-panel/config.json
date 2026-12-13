@@ -1,0 +1,31 @@
+{
+  "name": "Стили",
+  "nameLocale": {
+    "ru": "Стили",
+    "en": "Styles"
+  },
+  "guid": "asc.{8F3C1A20-6B4E-4D91-9C2A-5E7B0D11A6F4}",
+  "version": "1.0.0",
+  "baseUrl": "",
+  "variations": [
+    {
+      "description": "Left panel with document styles for DOCX.",
+      "descriptionLocale": {
+        "ru": "Левая панель стилей документа DOCX.",
+        "en": "Left panel with document styles for DOCX."
+      },
+      "url": "index.html",
+      "icons": ["resources/img/icon.png", "resources/img/icon@2x.png"],
+      "isViewer": false,
+      "EditorsSupport": ["word"],
+      "isVisual": true,
+      "isModal": false,
+      "isInsideMode": true,
+      "type": "panel",
+      "initDataType": "none",
+      "initData": "",
+      "isUpdateOleOnResize": false,
+      "buttons": []
+    }
+  ]
+}
