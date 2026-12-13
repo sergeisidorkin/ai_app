@@ -111,6 +111,40 @@ if [[ "$ai_autostart" == "added" ]]; then
   docker exec "$CONTAINER" supervisorctl restart ds:docservice
 fi
 
+# The editor service worker caches sdkjs-plugins for the life of the build
+# hash and then serves that copy instead of the files on disk. A plugin update
+# never reaches an already opened editor. Leave the other static assets cached.
+docker exec -i "$CONTAINER" python3 - <<'PY'
+import gzip
+import io
+import os
+from pathlib import Path
+
+path = Path("/var/www/onlyoffice/documentserver/sdkjs/common/serviceworker/document_editor_service_worker.js")
+if not path.is_file():
+    print("OnlyOffice service worker is absent")
+    raise SystemExit(0)
+text = path.read_text(encoding="utf-8")
+needle = '"sdkjs-plugins/",'
+if needle not in text:
+    print("OnlyOffice service worker already skips the plugin cache")
+    raise SystemExit(0)
+os.chmod(path.parent, 0o755)
+os.chmod(path, 0o644)
+updated = text.replace(needle, "", 1)
+path.write_text(updated, encoding="utf-8")
+gz = path.with_name(path.name + ".gz")
+if gz.exists():
+    os.chmod(gz, 0o644)
+buf = io.BytesIO()
+with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as archive:
+    archive.write(updated.encode("utf-8"))
+gz.write_bytes(buf.getvalue())
+os.chmod(path, 0o644)
+os.chmod(gz, 0o644)
+print("OnlyOffice service worker no longer caches plugins")
+PY
+
 font_in_container() {
   local base="$1"
   local dir="$2"
