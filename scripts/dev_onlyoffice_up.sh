@@ -112,6 +112,9 @@ export ONLYOFFICE_JWT_SECRET
 if [[ -n "$ONLYOFFICE_JWT_SECRET" ]]; then
   docker exec -e ONLYOFFICE_JWT_SECRET -u www-data "$NEXTCLOUD_CONTAINER" \
     php occ config:app:set onlyoffice jwt_secret --value="$ONLYOFFICE_JWT_SECRET" --no-warnings >/dev/null
+else
+  docker exec -u www-data "$NEXTCLOUD_CONTAINER" \
+    php occ config:app:delete onlyoffice jwt_secret --no-warnings >/dev/null || true
 fi
 unset ONLYOFFICE_JWT_SECRET
 
