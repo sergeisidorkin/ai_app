@@ -198,6 +198,13 @@
       return preview;
     }
 
+    function styleType(style) {
+      try {
+        if (style.GetType) return String(style.GetType() || "").toLowerCase();
+      } catch (e) {}
+      return "";
+    }
+
     var doc = Api.GetDocument();
     var styles = doc.GetAllStyles();
     var items = [];
@@ -205,6 +212,8 @@
     for (var i = 0; i < styles.length; i++) {
       var style = styles[i];
       if (!style || !style.GetName) continue;
+      var type = styleType(style);
+      if (type === "table" || type === "numbering") continue;
       var name = style.GetName();
       if (!name || seen[name]) continue;
       seen[name] = true;
@@ -234,6 +243,18 @@
       var doc = Api.GetDocument();
       var style = doc.GetStyle(Asc.scope.styleName);
       if (!style) return "missing";
+      var type = "";
+      try {
+        if (style.GetType) type = String(style.GetType() || "").toLowerCase();
+      } catch (e) {}
+      if (type === "character") {
+        var selected = doc.GetRangeBySelect();
+        if (selected && selected.SetStyle) {
+          selected.SetStyle(style);
+          return "ok";
+        }
+        return "no-selection";
+      }
       var paragraph = doc.GetCurrentParagraph();
       if (paragraph && paragraph.SetStyle) {
         paragraph.SetStyle(style);
@@ -247,6 +268,7 @@
       return "no-target";
     }, false, true, function (result) {
       if (result === "missing") setStatus("Стиль не найден");
+      else if (result === "no-selection") setStatus("Выделите текст для этого стиля");
       else if (result === "no-target") setStatus("Поставьте курсор в абзац");
       refresh();
     });
