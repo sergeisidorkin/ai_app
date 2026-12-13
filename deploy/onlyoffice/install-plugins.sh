@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Copy every OnlyOffice plugin from the repo into the running Document Server.
+# The image's sdkjs-plugins directory is not mounted over: a new image keeps
+# its own plugins, and this script adds ours on top.
+# Extra fonts from /opt/onlyoffice/fonts are copied in only when the container
+# does not already have them, then the font index is rebuilt.
+set -euo pipefail
+
+REPO_DIR="${1:-}"
+if [[ -z "$REPO_DIR" || ! -d "$REPO_DIR/onlyoffice" ]]; then
+  echo "usage: install-plugins.sh REPO_DIR" >&2
+  exit 2
+fi
+
+CONTAINER="${ONLYOFFICE_CONTAINER:-onlyoffice-documentserver-1}"
+PORT="${ONLYOFFICE_PORT:-8088}"
+FONT_HOST="/opt/onlyoffice/fonts"
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "docker is not installed — skip OnlyOffice plugins"
+  exit 0
+fi
+if ! docker ps -a --format '{{.Names}}' | grep -qx "$CONTAINER"; then
+  echo "container $CONTAINER is absent — skip OnlyOffice plugins"
+  exit 0
+fi
+
+install_one() {
+  local src="$1"
+  local guid host_dir remote
+  guid="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["guid"])' "$src/config.json")"
+  host_dir="/opt/onlyoffice/plugins/$guid"
+  remote="/var/www/onlyoffice/documentserver/sdkjs-plugins/$guid"
+  mkdir -p "$host_dir"
+  cp -R "$src/." "$host_dir/"
+  docker exec "$CONTAINER" mkdir -p "$remote"
+  docker cp "$host_dir/." "$CONTAINER:$remote/"
+  docker exec "$CONTAINER" bash -lc "cd '$remote' && \
+    gzip -c -n config.json > config.json.gz && \
+    gzip -c -n index.html > index.html.gz && \
+    if [ -d scripts ]; then \
+      for js in scripts/*.js; do \
+        [ -f \"\$js\" ] || continue; \
+        gzip -c -n \"\$js\" > \"\$js.gz\"; \
+      done; \
+    fi && \
+    chmod -R a+rX ."
+  curl --globoff --fail --silent --show-error \
+    "http://127.0.0.1:${PORT}/sdkjs-plugins/${guid}/config.json" >/dev/null
+  echo "OnlyOffice plugin $guid is served"
+}
+
+shopt -s nullglob
+installed=0
+for src in "$REPO_DIR"/onlyoffice/*/; do
+  if [[ -f "$src/config.json" ]]; then
+    install_one "$src"
+    installed=1
+  fi
+done
+if [[ "$installed" -ne 1 ]]; then
+  echo "no OnlyOffice plugins found under $REPO_DIR/onlyoffice" >&2
+  exit 1
+fi
+
+font_in_container() {
+  local base="$1"
+  local dir="$2"
+  docker exec "$CONTAINER" test -f "/usr/share/fonts/truetype/$dir/$base"
+}
+
+# Fonts already in the image are indexed by that image. Fonts we copy into
+# custom/ are recorded only after documentserver-generate-allfonts.sh succeeds,
+# so a failed indexing run is retried.
+FONT_INDEX="/var/www/onlyoffice/Data/extra-fonts.indexed"
+font_count=0
+need_copy=0
+pending=()
+if [[ -d "$FONT_HOST" ]]; then
+  for font in "$FONT_HOST"/*; do
+    [[ -f "$font" ]] || continue
+    case "$font" in
+      *.ttf|*.TTF|*.otf|*.OTF|*.ttc|*.TTC) ;;
+      *) continue ;;
+    esac
+    font_count=$((font_count + 1))
+    base="$(basename "$font")"
+    if font_in_container "$base" msttcorefonts; then
+      continue
+    fi
+    pending+=("$base")
+    if ! font_in_container "$base" custom; then
+      need_copy=1
+    fi
+  done
+fi
+if [[ "$font_count" -eq 0 ]]; then
+  echo "OnlyOffice extra fonts are not staged in $FONT_HOST"
+elif [[ "${#pending[@]}" -eq 0 ]]; then
+  echo "OnlyOffice extra fonts already present"
+else
+  if [[ "$need_copy" -eq 1 ]]; then
+    echo "Copying extra fonts into $CONTAINER"
+    docker exec "$CONTAINER" mkdir -p /usr/share/fonts/truetype/custom
+    docker cp "$FONT_HOST/." "$CONTAINER:/usr/share/fonts/truetype/custom/"
+    docker exec "$CONTAINER" chmod -R a+rX /usr/share/fonts/truetype/custom
+  fi
+  expected="$(printf '%s\n' "${pending[@]}" | sort)"
+  current="$(docker exec "$CONTAINER" cat "$FONT_INDEX" 2>/dev/null || true)"
+  if [[ "$current" == "$expected" ]]; then
+    echo "OnlyOffice extra fonts already indexed"
+  else
+    echo "Indexing extra fonts in $CONTAINER"
+    docker exec "$CONTAINER" /usr/bin/documentserver-generate-allfonts.sh
+    printf '%s\n' "$expected" | docker exec -i "$CONTAINER" tee "$FONT_INDEX" >/dev/null
+    echo "OnlyOffice extra fonts indexed"
+  fi
+fi
