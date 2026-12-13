@@ -1,6 +1,7 @@
 import json
 import tempfile
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -177,6 +178,21 @@ class OfficeDshBridgeTests(TestCase):
         with self.assertRaises(OfficeDshError) as caught:
             resolve_document(self.staff, ["https://cloud.example/remote.php/dav/files/owner/Other/doc.docx"])
         self.assertEqual(caught.exception.status, 404)
+
+    def test_login_keeps_plugin_origin_and_opener(self):
+        origin = "http://127.0.0.1:8092"
+        response = self.client.get("/office/dsh/bootstrap/", {"origin": origin})
+        self.assertEqual(response.status_code, 302)
+        next_url = unquote(parse_qs(urlparse(response["Location"]).query)["next"][0])
+        self.assertEqual(next_url, f"/office/dsh/bootstrap/?origin={origin}")
+        self.assertEqual(response["Cross-Origin-Opener-Policy"], "unsafe-none")
+
+        self.client.force_login(self.staff)
+        with override_settings(OFFICE_DSH_PLUGIN_ORIGINS=[origin]):
+            opened = self.client.get("/office/dsh/bootstrap/", {"origin": origin})
+        self.assertEqual(opened.status_code, 200)
+        self.assertEqual(opened["Cross-Origin-Opener-Policy"], "unsafe-none")
+        self.assertContains(opened, "office-dsh-user")
 
     def test_non_staff_cannot_resolve_or_open_bootstrap(self):
         with self.assertRaises(OfficeDshError) as caught:
