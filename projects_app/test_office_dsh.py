@@ -1,6 +1,7 @@
 import json
 import tempfile
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -178,6 +179,55 @@ class OfficeDshBridgeTests(TestCase):
             resolve_document(self.staff, ["https://cloud.example/remote.php/dav/files/owner/Other/doc.docx"])
         self.assertEqual(caught.exception.status, 404)
 
+    def test_login_keeps_plugin_origin_and_opener(self):
+        origin = "http://127.0.0.1:8092"
+        response = self.client.get("/office/dsh/bootstrap/", {"origin": origin})
+        self.assertEqual(response.status_code, 302)
+        next_url = unquote(parse_qs(urlparse(response["Location"]).query)["next"][0])
+        self.assertEqual(next_url, f"/office/dsh/bootstrap/?origin={origin}")
+        self.assertEqual(response["Cross-Origin-Opener-Policy"], "unsafe-none")
+
+        self.client.force_login(self.staff)
+        with override_settings(OFFICE_DSH_PLUGIN_ORIGINS=[origin]):
+            opened = self.client.get("/office/dsh/bootstrap/", {"origin": origin})
+        self.assertEqual(opened.status_code, 200)
+        self.assertEqual(opened["Cross-Origin-Opener-Policy"], "unsafe-none")
+        self.assertContains(opened, "office-dsh-user")
+        self.assertContains(opened, "Закрыть")
+
+    def test_signin_returns_to_plugin_bootstrap(self):
+        origin = "http://127.0.0.1:8092"
+        next_url = f"/office/dsh/bootstrap/?origin={origin}"
+        page = self.client.get("/accounts/login/", {"next": next_url})
+        self.assertContains(page, 'name="next"')
+        self.assertContains(page, origin)
+        self.assertContains(page, 'id="plugin-close"')
+        plain = self.client.get("/accounts/login/")
+        self.assertNotContains(plain, 'id="plugin-close"')
+        logged_in = self.client.post(
+            "/accounts/login/",
+            {"username": "dsh-staff", "password": "secret", "next": next_url},
+        )
+        self.assertEqual(logged_in.status_code, 302)
+        self.assertEqual(unquote(logged_in["Location"]), next_url)
+        self.assertEqual(logged_in["Cross-Origin-Opener-Policy"], "unsafe-none")
+        self.assertContains(page, "format=json")
+        self.assertContains(page, "office-dsh-user")
+
+    def test_bootstrap_json_returns_plugin_token(self):
+        origin = "http://127.0.0.1:8092"
+        self.client.force_login(self.staff)
+        with override_settings(OFFICE_DSH_PLUGIN_ORIGINS=[origin]):
+            opened = self.client.get(
+                "/office/dsh/bootstrap/",
+                {"origin": origin, "format": "json"},
+            )
+        self.assertEqual(opened.status_code, 200)
+        payload = opened.json()
+        self.assertEqual(payload["type"], "office-dsh-user")
+        self.assertEqual(payload["origin"], origin)
+        self.assertTrue(payload["token"])
+
     def test_non_staff_cannot_resolve_or_open_bootstrap(self):
         with self.assertRaises(OfficeDshError) as caught:
             resolve_document(self.outsider, ["https://cloud.example/Projects/Alpha/doc.docx"])
@@ -188,6 +238,7 @@ class OfficeDshBridgeTests(TestCase):
             {"origin": "https://office.imcmontanai.ru"},
         )
         self.assertEqual(response.status_code, 403)
+        self.assertContains(response, "Закрыть", status_code=403)
         denied = self.client.post(
             "/office/dsh/resolve/",
             data=json.dumps({"document_urls": ["https://cloud.example/Projects/Alpha/doc.docx"]}),

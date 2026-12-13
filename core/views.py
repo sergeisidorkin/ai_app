@@ -25,6 +25,14 @@ class RememberMeLoginView(LoginView):
     template_name = "core/signin.html"
     redirect_authenticated_user = True
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        # Шаблон ждёт эти имена. Без скрытого next вход всегда уходит на главную,
+        # и окно плагина OnlyOffice не возвращается на /office/dsh/bootstrap/.
+        context["redirect_field_name"] = self.redirect_field_name
+        context["redirect_field_value"] = self.get_redirect_url()
+        return context
+
     def form_valid(self, form):
         response = super().form_valid(form)
         if not self.request.POST.get("remember"):

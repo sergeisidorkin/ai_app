@@ -48,6 +48,9 @@ if not DSH_SORT_LOCAL_ROOTS:
         str(BASE_DIR / "tmp"),
     )
 REPORT_CHECK_ALLOW_LOCAL_FOLDER = True
+_local_office_origin = "http://127.0.0.1:8092"
+if _local_office_origin not in OFFICE_DSH_PLUGIN_ORIGINS:
+    OFFICE_DSH_PLUGIN_ORIGINS = [*OFFICE_DSH_PLUGIN_ORIGINS, _local_office_origin]
 CONTRACT_PROJECT_ALLOW_LOCAL_FOLDER = True
 PROPOSAL_ALLOW_LOCAL_FOLDER = True
 # Под тестами раскладка строк оценивается по метрикам: ONLYOFFICE и LibreOffice не запускаются.

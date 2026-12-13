@@ -1,5 +1,9 @@
 (function () {
-  var BRIDGE = "https://imcmontanai.ru";
+  // Локальный Document Server на 127.0.0.1 ходит в локальное приложение.
+  // Боевой редактор остаётся на сайте.
+  var BRIDGE = (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
+    ? "http://127.0.0.1:8000"
+    : "https://imcmontanai.ru";
   var state = { userToken: "", documentToken: "", turnId: "", answer: "", timer: 0 };
 
   function byId(id) { return document.getElementById(id); }
@@ -34,10 +38,10 @@
 
   function connect() {
     var origin = window.location.origin;
+    // Без размеров это обычная вкладка: у всплывающего окна браузер прячет кнопку закрытия.
     var popup = window.open(
       BRIDGE + "/office/dsh/bootstrap/?origin=" + encodeURIComponent(origin),
-      "office-dsh-connect",
-      "width=480,height=640"
+      "office-dsh-connect"
     );
     if (!popup) setStatus("Браузер заблокировал окно входа.");
   }

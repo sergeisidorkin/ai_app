@@ -1,6 +1,7 @@
 import json
 import logging
 import time
+from urllib.parse import quote
 
 from django.conf import settings
 from django.shortcuts import redirect, resolve_url
@@ -103,6 +104,22 @@ class PolicyObservabilityMiddleware:
         return response
 
 
+def _office_plugin_popup(request) -> bool:
+    if (request.path or "").startswith("/office/dsh/bootstrap"):
+        return True
+    # Адрес возврата есть и в ссылке, и в теле формы входа.
+    next_url = request.POST.get("next") or request.GET.get("next") or ""
+    return next_url.startswith("/office/dsh/bootstrap")
+
+
+def _keep_plugin_opener(request, response):
+    # Окно входа открыто плагином с другого адреса. same-origin обрывает window.opener,
+    # и токен не возвращается в панель.
+    if _office_plugin_popup(request):
+        response["Cross-Origin-Opener-Policy"] = "unsafe-none"
+    return response
+
+
 class EnforceLoginMiddleware:
     """
     Если пользователь не аутентифицирован — пускаем только на LOGIN_URL и статические ресурсы.
@@ -114,7 +131,7 @@ class EnforceLoginMiddleware:
     def __call__(self, request):
         # Уже авторизован — пропускаем
         if request.user.is_authenticated:
-            return self.get_response(request)
+            return _keep_plugin_opener(request, self.get_response(request))
 
         path = request.path or "/"
         login_url = resolve_url(getattr(settings, "LOGIN_URL", "login"))
@@ -133,7 +150,10 @@ class EnforceLoginMiddleware:
 
         # Разрешаем доступ, если путь подпадает под исключения
         if path in allowed_exact or any(path.startswith(pfx) for pfx in allowed_prefixes):
-            return self.get_response(request)
+            return _keep_plugin_opener(request, self.get_response(request))
 
-        # Иначе — редирект на страницу логина с возвратом обратно (next)
-        return redirect(f"{login_url}?next={path}")
+        # Иначе — редирект на страницу логина с возвратом обратно (next).
+        # Query string нужен: в нём origin плагина OnlyOffice.
+        next_path = request.get_full_path() or path
+        response = redirect(f"{login_url}?next={quote(next_path, safe='')}")
+        return _keep_plugin_opener(request, response)
