@@ -92,9 +92,9 @@ fi
 
 docker exec -u www-data "$NEXTCLOUD_CONTAINER" php occ config:system:set allow_local_remote_servers --type=bool --value=true --no-warnings >/dev/null
 docker exec -u www-data "$NEXTCLOUD_CONTAINER" php occ config:system:set trusted_domains 2 --value="$NEXTCLOUD_CONTAINER" --no-warnings >/dev/null
-docker exec -u www-data "$NEXTCLOUD_CONTAINER" php occ config:app:set onlyoffice DocumentServerUrl --value="http://127.0.0.1:8092" --no-warnings >/dev/null
-docker exec -u www-data "$NEXTCLOUD_CONTAINER" php occ config:app:set onlyoffice DocumentServerInternalUrl --value="http://${CONTAINER}" --no-warnings >/dev/null
-docker exec -u www-data "$NEXTCLOUD_CONTAINER" php occ config:app:set onlyoffice StorageUrl --value="http://${NEXTCLOUD_CONTAINER}" --no-warnings >/dev/null
+docker exec -u www-data "$NEXTCLOUD_CONTAINER" php occ config:app:set onlyoffice DocumentServerUrl --value="http://127.0.0.1:8092/" --no-warnings >/dev/null
+docker exec -u www-data "$NEXTCLOUD_CONTAINER" php occ config:app:set onlyoffice DocumentServerInternalUrl --value="http://${CONTAINER}/" --no-warnings >/dev/null
+docker exec -u www-data "$NEXTCLOUD_CONTAINER" php occ config:app:set onlyoffice StorageUrl --value="http://${NEXTCLOUD_CONTAINER}/" --no-warnings >/dev/null
 docker exec -u www-data "$NEXTCLOUD_CONTAINER" php occ config:app:set onlyoffice jwt_header --value="AuthorizationJwt" --no-warnings >/dev/null
 docker exec -u www-data "$NEXTCLOUD_CONTAINER" php occ config:app:set onlyoffice verify_peer_off --value="true" --no-warnings >/dev/null
 
