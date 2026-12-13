@@ -42,8 +42,10 @@
   });
 
   var PREVIEW_KEY = "oo-styles-panel-show-look";
+  var LIST_KEY = "oo-styles-panel-list-mode";
   var currentName = "";
   var showLook = false;
+  var listMode = "all";
 
   function labelFor(name) {
     if (STYLE_LABELS[name]) return STYLE_LABELS[name];
@@ -68,7 +70,7 @@
         if (parsed && Array.isArray(parsed.styles)) return parsed;
       } catch (e) {}
     }
-    return { styles: [], current: "" };
+    return { styles: [], current: "", usedReady: false };
   }
 
   function rank(item) {
@@ -150,14 +152,23 @@
       if (ra[1] !== rb[1]) return ra[1] - rb[1];
       return String(ra[2]).localeCompare(String(rb[2]), "ru");
     });
+    if (listMode === "used" && data.usedReady) {
+      styles = styles.filter(function (item) { return item.used; });
+    }
     var list = document.getElementById("list");
     list.className = showLook ? "look" : "";
     list.textContent = "";
     if (!styles.length) {
-      setStatus("В документе нет стилей");
+      setStatus(listMode === "used" && data.usedReady
+        ? "В документе нет используемых стилей"
+        : "В документе нет стилей");
       return;
     }
-    setStatus("");
+    if (listMode === "used" && !data.usedReady) {
+      setStatus("Не удалось определить используемые стили");
+    } else {
+      setStatus("");
+    }
     styles.forEach(function (item) {
       var button = document.createElement("button");
       button.type = "button";
@@ -546,8 +557,68 @@
       return "";
     }
 
+    function collectUsed(doc) {
+      try {
+        var logic = doc.Document;
+        if (!logic || typeof logic.lp !== "function" || typeof logic.np !== "function") return null;
+        var manager = logic.np();
+        var idToName = {};
+        var all = doc.GetAllStyles() || [];
+        for (var i = 0; i < all.length; i++) {
+          var style = all[i];
+          try {
+            if (!style || !style.GetName || !style.hf || typeof style.hf.Jc !== "function") continue;
+            var id = style.hf.Jc();
+            var name = style.GetName();
+            if (id && name) idToName[id] = name;
+          } catch (e) {}
+        }
+        var used = {};
+        function note(id) {
+          var name = id && idToName[id];
+          if (name) used[name] = true;
+        }
+        var defaults = manager.Bd || {};
+        var paragraphs = logic.lp() || [];
+        var plainRun = false;
+        function walk(node, depth) {
+          if (!node || depth > 6) return;
+          var children = node.aa;
+          if (!children || !children.length) return;
+          for (var c = 0; c < children.length; c++) {
+            var el = children[c];
+            if (!el || el === node) continue;
+            // A run keeps its character style on la.On. No style means the default font.
+            if (el.la && el.la.Mb) {
+              if (el.la.On) note(el.la.On);
+              else plainRun = true;
+              continue;
+            }
+            if (el.Kb) walk(el.Kb, depth + 1);
+            if (el.aa) walk(el, depth + 1);
+          }
+        }
+        for (var p = 0; p < paragraphs.length; p++) {
+          var para = paragraphs[p];
+          var styleId = null;
+          try {
+            var direct = para.ah && para.ah.la && para.ah.la.Hb;
+            if (direct) styleId = direct.zo;
+          } catch (e2) {}
+          note(styleId || defaults.Fa);
+          if (para.gb && para.gb.On) note(para.gb.On);
+          walk(para, 0);
+        }
+        if (plainRun) note(defaults.D1);
+        return used;
+      } catch (e) {
+        return null;
+      }
+    }
+
     var doc = Api.GetDocument();
     var themeFonts = themeFontsOf(doc);
+    var usedMap = collectUsed(doc);
     var styles = doc.GetAllStyles();
     var items = [];
     var seen = {};
@@ -575,7 +646,7 @@
         if (preview.markerBold == null) preview.markerBold = preview.bold;
         if (preview.markerCaps == null) preview.markerCaps = preview.caps;
       }
-      items.push({ name: name, preview: preview });
+      items.push({ name: name, used: !!(usedMap && usedMap[name]), preview: preview });
     }
     var current = "";
     try {
@@ -585,7 +656,7 @@
         if (currentStyle && currentStyle.GetName) current = currentStyle.GetName();
       }
     } catch (e) {}
-    return JSON.stringify({ styles: items, current: current });
+    return JSON.stringify({ styles: items, current: current, usedReady: !!usedMap });
   }
 
   var startupQueued = false;
@@ -649,15 +720,25 @@
   function loadLook() {
     try {
       showLook = window.localStorage.getItem(PREVIEW_KEY) === "1";
+      listMode = window.localStorage.getItem(LIST_KEY) === "used" ? "used" : "all";
     } catch (e) {
       showLook = false;
+      listMode = "all";
     }
     document.getElementById("show-look").checked = showLook;
+    document.getElementById("list-mode").value = listMode;
   }
 
   window.Asc.plugin.init = function () {
     loadLook();
     document.getElementById("refresh").addEventListener("click", refresh);
+    document.getElementById("list-mode").addEventListener("change", function (event) {
+      listMode = event.target.value === "used" ? "used" : "all";
+      try {
+        window.localStorage.setItem(LIST_KEY, listMode);
+      } catch (e) {}
+      refresh();
+    });
     document.getElementById("show-look").addEventListener("change", function (event) {
       showLook = !!event.target.checked;
       try {

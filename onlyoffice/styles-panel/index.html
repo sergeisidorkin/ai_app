@@ -122,6 +122,34 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    .list-filter {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-top: 1px solid #cbcbcb;
+      background: #fff;
+    }
+    .list-filter label {
+      flex: 0 0 auto;
+      margin: 0;
+      color: #444444;
+      font-size: 11px;
+      font-weight: normal;
+    }
+    .list-filter select {
+      flex: 1 1 auto;
+      min-width: 0;
+      height: 22px;
+      margin: 0;
+      padding: 0 4px;
+      border: 1px solid #cfcfcf;
+      border-radius: 2px;
+      background: #fff;
+      color: #444444;
+      font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+      font-size: 11px;
+    }
   </style>
 </head>
 <body>
@@ -134,6 +162,13 @@
   </div>
   <div id="status">Загрузка…</div>
   <div id="list"></div>
+  <div class="list-filter">
+    <label for="list-mode">Список:</label>
+    <select id="list-mode">
+      <option value="all">Все</option>
+      <option value="used">Используемые</option>
+    </select>
+  </div>
   <script src="scripts/styles.js"></script>
 </body>
 </html>
