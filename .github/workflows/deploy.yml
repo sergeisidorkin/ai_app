@@ -178,8 +178,14 @@ jobs:
               rm -f /tmp/ai-app-dsh-mount.sudoers
             fi
 
-            echo "== OnlyOffice project panel =="
-            sudo bash "$REPO_DIR/deploy/onlyoffice/install-ai-panel.sh" "$REPO_DIR"
+            echo "== OnlyOffice plugins =="
+            sudo bash "$REPO_DIR/deploy/onlyoffice/install-plugins.sh" "$REPO_DIR"
+            sed "s|@REPO_DIR@|$REPO_DIR|g" \
+              "$REPO_DIR/deploy/onlyoffice/onlyoffice-plugins.service" \
+              | sudo tee /etc/systemd/system/onlyoffice-plugins.service >/dev/null
+            sudo systemctl daemon-reload
+            sudo systemctl enable onlyoffice-plugins.service
+            sudo systemctl restart onlyoffice-plugins.service
 
             echo "== SGLang files (do not start) =="
             SGLANG_ROOT="/opt/sglang"
