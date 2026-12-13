@@ -32,7 +32,9 @@ install_one() {
   host_dir="/opt/onlyoffice/plugins/$guid"
   remote="/var/www/onlyoffice/documentserver/sdkjs-plugins/$guid"
   mkdir -p "$host_dir"
-  cp -R "$src/." "$host_dir/"
+  if [[ "$(readlink -f "$src")" != "$(readlink -f "$host_dir")" ]]; then
+    cp -R "$src/." "$host_dir/"
+  fi
   docker exec "$CONTAINER" mkdir -p "$remote"
   docker cp "$host_dir/." "$CONTAINER:$remote/"
   docker exec "$CONTAINER" bash -lc "cd '$remote' && \
@@ -52,15 +54,61 @@ install_one() {
 
 shopt -s nullglob
 installed=0
+installed_guids=" "
 for src in "$REPO_DIR"/onlyoffice/*/; do
   if [[ -f "$src/config.json" ]]; then
     install_one "$src"
     installed=1
+    installed_guids="$installed_guids $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["guid"])' "$src/config.json") "
   fi
 done
+PLUGIN_HOST="/opt/onlyoffice/plugins"
+if [[ -d "$PLUGIN_HOST" ]]; then
+  for src in "$PLUGIN_HOST"/*/; do
+    if [[ ! -f "$src/config.json" ]]; then
+      continue
+    fi
+    guid="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["guid"])' "$src/config.json")"
+    if [[ "$installed_guids" == *" $guid "* ]]; then
+      continue
+    fi
+    install_one "$src"
+    installed=1
+    installed_guids="$installed_guids $guid "
+  done
+fi
 if [[ "$installed" -ne 1 ]]; then
   echo "no OnlyOffice plugins found under $REPO_DIR/onlyoffice" >&2
   exit 1
+fi
+
+# The community image does not ship the AI tab. The plugin is staged on the host,
+# and the editor shows the tab only when this guid is in autostart.
+AI_GUID='asc.{9DC93CDB-B576-4F0C-B55E-FCC9C48DD007}'
+ai_autostart="$(docker exec -i "$CONTAINER" python3 - "$AI_GUID" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+guid = sys.argv[1]
+path = Path("/etc/onlyoffice/documentserver/local.json")
+data = json.loads(path.read_text())
+coauthoring = data.setdefault("services", {}).setdefault("CoAuthoring", {})
+plugins = coauthoring.setdefault("plugins", {})
+current = list(plugins.get("autostart") or [])
+if guid in current:
+    print("present")
+    raise SystemExit(0)
+current.append(guid)
+plugins["autostart"] = current
+plugins.setdefault("uri", "/sdkjs-plugins")
+path.write_text(json.dumps(data, indent=2) + "\n")
+print("added")
+PY
+)"
+echo "OnlyOffice AI plugin autostart: ${ai_autostart}"
+if [[ "$ai_autostart" == "added" ]]; then
+  docker exec "$CONTAINER" supervisorctl restart ds:docservice
 fi
 
 font_in_container() {
