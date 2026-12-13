@@ -204,11 +204,21 @@
           r = color.r;
           g = color.g;
           b = color.b;
+        } else if (typeof color.ob === "number") {
+          r = color.ob;
+          g = color.Hc;
+          b = color.Db;
         } else {
           return "";
         }
         if (r == null || g == null || b == null) return "";
-        return "rgb(" + Math.round(r) + "," + Math.round(g) + "," + Math.round(b) + ")";
+        if (color.Vf === true || color.Auto === true) return "";
+        r = Math.round(r);
+        g = Math.round(g);
+        b = Math.round(b);
+        // background1 without its shade is white and disappears on the white card.
+        if (r >= 250 && g >= 250 && b >= 250) return "";
+        return "rgb(" + r + "," + g + "," + b + ")";
       } catch (e) {
         return "";
       }
@@ -339,6 +349,31 @@
         if (own === true || own === false) value = own;
       }
       return value;
+    }
+
+    function resolvedColor(style) {
+      var chain = styleChain(style);
+      var color = "";
+      for (var i = chain.length - 1; i >= 0; i--) {
+        var textPr = null;
+        try {
+          textPr = chain[i].gb;
+        } catch (e) {}
+        if (!textPr) continue;
+        var next = "";
+        try {
+          // zuh applies the theme color and its shade. GetColor returns only
+          // the theme base, so background1 stays white and the shade is lost.
+          if (typeof textPr.zuh === "function") next = cssColor(textPr.zuh());
+        } catch (e2) {}
+        if (!next) {
+          try {
+            next = cssColor(textPr.va);
+          } catch (e3) {}
+        }
+        if (next) color = next;
+      }
+      return color;
     }
 
     function triState(value) {
@@ -530,6 +565,8 @@
       preview.bold = resolvedFlag(style, "Yc");
       preview.italic = resolvedFlag(style, "ee");
       preview.caps = resolvedFlag(style, "yn");
+      var chainColor = resolvedColor(style);
+      if (chainColor) preview.color = chainColor;
       if (preview.marker) {
         // Empty numbering run properties inherit the paragraph style.
         // A level that sets its own face, italic, bold or caps keeps them.
