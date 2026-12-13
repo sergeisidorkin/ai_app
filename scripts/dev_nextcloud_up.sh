@@ -2,6 +2,7 @@
 # Start the local Nextcloud on http://127.0.0.1:8091.
 # Does not touch the production compose or prod.env.
 # --write-env updates only the Nextcloud URL lines in .env.dev.
+# --app-password prints an app password for the local admin account.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,11 +12,14 @@ EXAMPLE="$DIR/nextcloud.local.env.example"
 APP_ENV="$ROOT/.env.dev"
 COMPOSE=(docker compose -f "$DIR/docker-compose.local.yml" --project-directory "$DIR")
 WRITE_ENV=0
+APP_PASSWORD=0
 
 if [[ "${1:-}" == "--write-env" ]]; then
   WRITE_ENV=1
+elif [[ "${1:-}" == "--app-password" ]]; then
+  APP_PASSWORD=1
 elif [[ -n "${1:-}" ]]; then
-  echo "usage: scripts/dev_nextcloud_up.sh [--write-env]" >&2
+  echo "usage: scripts/dev_nextcloud_up.sh [--write-env | --app-password]" >&2
   exit 2
 fi
 
@@ -63,6 +67,28 @@ PY
 )"
 admin_user="${admin_user:-admin}"
 
+if [[ "$APP_PASSWORD" -eq 1 ]]; then
+  export NC_PASS
+  NC_PASS="$(
+    python3 - "$ENV_FILE" <<'PY'
+import sys
+from pathlib import Path
+for line in Path(sys.argv[1]).read_text().splitlines():
+    if line.startswith("NEXTCLOUD_ADMIN_PASSWORD="):
+        sys.stdout.write(line.split("=", 1)[1])
+        break
+PY
+  )"
+  if [[ -z "${NC_PASS}" ]]; then
+    echo "NEXTCLOUD_ADMIN_PASSWORD is empty in $ENV_FILE" >&2
+    exit 1
+  fi
+  docker exec -e NC_PASS -u www-data nextcloud-nextcloud-1 \
+    php occ user:auth-tokens:add --password-from-env --name=ai_app -n "$admin_user" --no-warnings
+  unset NC_PASS
+  exit 0
+fi
+
 echo "Starting local Nextcloud"
 "${COMPOSE[@]}" up -d
 
@@ -73,8 +99,7 @@ Admin user: ${admin_user}
 
 After the first start finishes, create the app password:
 
-  cd "$DIR"
-  docker compose -f docker-compose.local.yml exec -u www-data nextcloud php occ user:auth-tokens:add ${admin_user} ai_app
+  ./scripts/dev_nextcloud_up.sh --app-password
 
 Put these lines in .env.dev (the token is the value occ prints):
 
