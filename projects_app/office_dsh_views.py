@@ -55,16 +55,27 @@ def _turn_payload(turn):
     }
 
 
+def _plugin_denial(request, message):
+    if request.GET.get("format") == "json":
+        return JsonResponse({"ok": False, "error": message}, status=403)
+    return HttpResponseForbidden(message)
+
+
 @login_required
 @require_GET
 def office_dsh_bootstrap(request):
     if not staff_required(request.user):
-        return HttpResponseForbidden("Плагин доступен только сотрудникам.")
+        return _plugin_denial(request, "Плагин доступен только сотрудникам.")
     origin = (request.GET.get("origin") or "").strip()
     allowed = set(getattr(settings, "OFFICE_DSH_PLUGIN_ORIGINS", []) or [])
     if origin not in allowed:
-        return HttpResponseForbidden("Источник плагина не разрешён.")
+        return _plugin_denial(request, "Источник плагина не разрешён.")
     token = issue_user_token(request.user)
+    if request.GET.get("format") == "json":
+        # Окно входа не должно уходить со страницы: переход после POST обрывает window.opener.
+        return JsonResponse(
+            {"ok": True, "type": "office-dsh-user", "token": token, "origin": origin}
+        )
     payload = json.dumps({"type": "office-dsh-user", "token": token})
     target = json.dumps(origin)
     html = f"""<!DOCTYPE html>
