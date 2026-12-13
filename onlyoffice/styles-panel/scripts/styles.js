@@ -132,6 +132,7 @@
     if (size) button.style.fontSize = size;
     button.style.fontWeight = preview.bold ? "700" : "400";
     button.style.fontStyle = preview.italic ? "italic" : "normal";
+    button.style.textTransform = preview.caps ? "uppercase" : "none";
     var decoration = [];
     if (preview.underline) decoration.push("underline");
     if (preview.strike) decoration.push("line-through");
@@ -171,8 +172,11 @@
         marker.textContent = preview.marker;
         var markerFamily = cssFont(preview.markerFont);
         if (markerFamily) marker.style.fontFamily = markerFamily;
-        var markerSize = previewPx(preview.size);
+        var markerSize = previewPx(preview.markerSize || preview.size);
         if (markerSize) marker.style.fontSize = markerSize;
+        marker.style.fontWeight = preview.markerBold ? "700" : "400";
+        marker.style.fontStyle = preview.markerItalic ? "italic" : "normal";
+        marker.style.textTransform = preview.markerCaps ? "uppercase" : "none";
         if (preview.color) marker.style.color = preview.color;
         button.appendChild(marker);
       }
@@ -294,7 +298,7 @@
       }
     }
 
-    function resolvedLatin(style, themeFonts) {
+    function styleChain(style) {
       var chain = [];
       var guard = [];
       var current = style && style.hf;
@@ -310,6 +314,11 @@
         if (!parent || parent === current) break;
         current = parent;
       }
+      return chain;
+    }
+
+    function resolvedLatin(style, themeFonts) {
+      var chain = styleChain(style);
       var font = "";
       for (var i = chain.length - 1; i >= 0; i--) {
         var own = latinFromStyle(chain[i], themeFonts);
@@ -318,9 +327,24 @@
       return font || themeFonts.minor;
     }
 
-    function isMarkFont(name) {
-      var key = String(name || "").toLowerCase();
-      return key === "symbol" || key === "webdings" || key.indexOf("wingdings") === 0;
+    // yn = all caps, ee = italic, Yc = bold. Undefined means "inherit".
+    function resolvedFlag(style, field) {
+      var chain = styleChain(style);
+      var value = false;
+      for (var i = chain.length - 1; i >= 0; i--) {
+        var own = null;
+        try {
+          own = chain[i].gb ? chain[i].gb[field] : null;
+        } catch (e) {}
+        if (own === true || own === false) value = own;
+      }
+      return value;
+    }
+
+    function triState(value) {
+      if (value === true || value === 1) return true;
+      if (value === false || value === 0) return false;
+      return null;
     }
 
     function previewOf(style, data) {
@@ -332,8 +356,13 @@
         underline: false,
         strike: false,
         color: "",
+        caps: false,
         marker: "",
-        markerFont: ""
+        markerFont: "",
+        markerItalic: null,
+        markerBold: null,
+        markerCaps: null,
+        markerSize: 0
       };
       try {
         var textPr = style.GetTextPr && style.GetTextPr();
@@ -350,6 +379,10 @@
       var marker = markerOf(data);
       preview.marker = marker.text;
       preview.markerFont = marker.font;
+      preview.markerItalic = marker.italic;
+      preview.markerBold = marker.bold;
+      preview.markerCaps = marker.caps;
+      preview.markerSize = marker.size;
       return preview;
     }
 
@@ -392,8 +425,26 @@
       return levels[index] || null;
     }
 
+    function halfPoints(value) {
+      if (typeof value !== "number" || !(value > 0)) return 0;
+      return value / 2;
+    }
+
+    function levelLook(level) {
+      var rPr = level && level.rPr || {};
+      var font = ownLatin(rPr.rFonts, themeFonts);
+      if (!font && rPr.fontFamily && rPr.fontFamily.name) font = String(rPr.fontFamily.name).trim();
+      return {
+        font: font,
+        italic: triState(rPr.i),
+        bold: triState(rPr.b),
+        caps: triState(rPr.caps),
+        size: halfPoints(rPr.sz)
+      };
+    }
+
     function markerOf(data) {
-      var empty = { text: "", font: "" };
+      var empty = { text: "", font: "", italic: null, bold: null, caps: null, size: 0 };
       try {
         var numPr = data && data.pPr && data.pPr.numPr;
         var numbering = data && data.numbering;
@@ -417,11 +468,18 @@
         if (!level) return empty;
         var format = level.numFmt && level.numFmt.val || "";
         if (!format || format === "none") return empty;
-        var font = ownLatin(level.rPr && level.rPr.rFonts, themeFonts);
+        var look = levelLook(level);
         if (format === "bullet") {
           var bullet = level.lvlText || "•";
           if (bullet.charCodeAt(0) >= 0xF000) bullet = "•";
-          return { text: bullet, font: font };
+          return {
+            text: bullet,
+            font: look.font,
+            italic: look.italic,
+            bold: look.bold,
+            caps: look.caps,
+            size: look.size
+          };
         }
         var template = level.lvlText || "%" + (index + 1) + ".";
         var text = template.replace(/%([1-9])/g, function (_, digit) {
@@ -433,7 +491,14 @@
             : (typeof source.start === "number" ? source.start : 1);
           return formatNumber(start, sourceFormat);
         });
-        return { text: text, font: font || "" };
+        return {
+          text: text,
+          font: look.font || "",
+          italic: look.italic,
+          bold: look.bold,
+          caps: look.caps,
+          size: look.size
+        };
       } catch (e) {
         return empty;
       }
@@ -462,7 +527,17 @@
       var data = styleJson(style);
       var preview = previewOf(style, data);
       preview.font = resolvedLatin(style, themeFonts);
-      if (preview.marker && !isMarkFont(preview.markerFont)) preview.markerFont = preview.font;
+      preview.bold = resolvedFlag(style, "Yc");
+      preview.italic = resolvedFlag(style, "ee");
+      preview.caps = resolvedFlag(style, "yn");
+      if (preview.marker) {
+        // Empty numbering run properties inherit the paragraph style.
+        // A level that sets its own face, italic, bold or caps keeps them.
+        if (!preview.markerFont) preview.markerFont = preview.font;
+        if (preview.markerItalic == null) preview.markerItalic = preview.italic;
+        if (preview.markerBold == null) preview.markerBold = preview.bold;
+        if (preview.markerCaps == null) preview.markerCaps = preview.caps;
+      }
       items.push({ name: name, preview: preview });
     }
     var current = "";
