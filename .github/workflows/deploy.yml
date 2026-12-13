@@ -140,6 +140,16 @@ jobs:
 
             echo "== DSH sidecar (branding / image) =="
             DSH_ROOT="/opt/dsh"
+            # The compose file bind-mounts this path with rshared propagation.
+            # Docker rejects the container if the directory is missing or is not a shared mount.
+            if [ -d "$DSH_ROOT" ] && [ -f "$REPO_DIR/deploy/dsh/mount-project-webdav.sh" ]; then
+              sudo mkdir -p "$DSH_ROOT/project-mounts"
+              sudo chmod 711 "$DSH_ROOT/project-mounts"
+              if ! mountpoint -q "$DSH_ROOT/project-mounts"; then
+                sudo mount --bind "$DSH_ROOT/project-mounts" "$DSH_ROOT/project-mounts" || true
+              fi
+              sudo mount --make-rshared "$DSH_ROOT/project-mounts" || echo "rshared propagation was not applied"
+            fi
             if [ -f "$DSH_ROOT/docker-compose.yml" ] && [ -f "$REPO_DIR/deploy/dsh/sync-sidecar.sh" ]; then
               sidecar_out="$(sudo bash "$REPO_DIR/deploy/dsh/sync-sidecar.sh" "$REPO_DIR" "$DSH_ROOT")"
               echo "$sidecar_out"
@@ -157,12 +167,6 @@ jobs:
 
             echo "== Project WebDAV mounts for DSH =="
             if [ -d "$DSH_ROOT" ] && [ -f "$REPO_DIR/deploy/dsh/mount-project-webdav.sh" ]; then
-              sudo mkdir -p "$DSH_ROOT/project-mounts"
-              sudo chmod 711 "$DSH_ROOT/project-mounts"
-              if ! mountpoint -q "$DSH_ROOT/project-mounts"; then
-                sudo mount --bind "$DSH_ROOT/project-mounts" "$DSH_ROOT/project-mounts" || true
-              fi
-              sudo mount --make-rshared "$DSH_ROOT/project-mounts" || echo "rshared propagation was not applied"
               if ! command -v mount.davfs >/dev/null 2>&1; then
                 sudo DEBIAN_FRONTEND=noninteractive apt-get update -y || echo "davfs2 package list was not updated"
                 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y davfs2 || echo "davfs2 was not installed"
