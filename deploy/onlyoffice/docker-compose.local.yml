@@ -1,0 +1,38 @@
+# Local Document Server for the developer machine.
+# Production stays on onlyoffice-documentserver-1 and 127.0.0.1:8088.
+name: onlyoffice-local
+
+services:
+  documentserver:
+    image: onlyoffice/documentserver:latest
+    container_name: onlyoffice-documentserver-local
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "127.0.0.1:8092:80"
+    env_file:
+      - path: onlyoffice.local.env
+        format: raw
+    environment:
+      JWT_HEADER: AuthorizationJwt
+      ALLOW_PRIVATE_IP_ADDRESS: "true"
+      USE_UNAUTHORIZED_STORAGE: "true"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - nextcloud
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1/healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 40s
+
+networks:
+  nextcloud:
+    external: true
+    name: nextcloud_default

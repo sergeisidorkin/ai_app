@@ -27,6 +27,7 @@ deploy/ollama/ollama.env
 deploy/ollama/data/
 deploy/nextcloud/nextcloud.local.env
 deploy/nextcloud/local-data/
+deploy/onlyoffice/onlyoffice.local.env
 office_addin_server/
 
 TPGR_Module_CP1251.bas
