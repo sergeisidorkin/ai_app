@@ -14,7 +14,7 @@ Service worker этой сборки (`document_editor_service_worker.js`) дл�
 
 ## Как выкатывать
 
-1. Плагин хранить в `/opt/onlyoffice/plugins/{GUID}/` и копировать в контейнер `onlyoffice-documentserver-1`: `/var/www/onlyoffice/documentserver/sdkjs-plugins/{GUID}/`. Тома нет: пересоздание контейнера стирает копию внутри. Контейнер не пересоздавать.
+1. Плагин хранить в `/opt/onlyoffice/plugins/{GUID}/`. Служба `onlyoffice-plugins` после старта `onlyoffice-documentserver-1` копирует его в `/var/www/onlyoffice/documentserver/sdkjs-plugins/{GUID}/` и пересобирает `.gz`. Каталог `sdkjs-plugins` не монтировать поверх: там плагины самого образа. Дополнительные шрифты лежат на хосте в `/opt/onlyoffice/fonts`. Если в новом контейнере их нет, та же служба копирует их в `/usr/share/fonts/truetype/custom` и запускает `documentserver-generate-allfonts.sh`.
 2. Если рядом лежит `.gz`, браузер получает его (`gzip_static`). После правки `.js` пересобрать `.gz`. Так же для `api.js` / `api.js.gz`.
 3. Правка только плагина при той же сборке редактора видна, если выложить плагин в новый GUID и убрать старую папку. Старый GUID по старому префиксу остаётся в service worker.
 4. Правка самого редактора (`web-apps/`, кнопка левого меню) и все плагины по прежним GUID видны только после нового hash в `api.js` и `api.js.gz`, и того же hash в `$cache_tag`.

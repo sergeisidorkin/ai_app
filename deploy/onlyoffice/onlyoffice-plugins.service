@@ -1,0 +1,13 @@
+[Unit]
+Description=Restore OnlyOffice plugins and extra fonts after Document Server starts
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+Restart=always
+RestartSec=5
+ExecStart=/bin/bash @REPO_DIR@/deploy/onlyoffice/watch-onlyoffice.sh @REPO_DIR@
+
+[Install]
+WantedBy=multi-user.target
