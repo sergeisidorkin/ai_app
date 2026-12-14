@@ -69,6 +69,57 @@ class LocalDshMountTests(SimpleTestCase):
         self.assertEqual((source / "readme.txt").read_text(encoding="utf-8"), "edited")
         self.assertEqual((source / "from-dsh.txt").read_text(encoding="utf-8"), "created")
 
+    def test_cloud_only_edit_is_not_replaced_by_the_old_assistant_copy(self):
+        token = "f" * 32
+        with self.settings_env() as paths:
+            source = paths["data"] / "admin" / "files" / "Projects"
+            source.mkdir(parents=True)
+            (source / "readme.txt").write_text("old", encoding="utf-8")
+            mount_local_project(token, "/Projects")
+            (source / "readme.txt").write_text("cloud-edit", encoding="utf-8")
+            mount_local_project(token, "/Projects")
+            dest = paths["mounts"] / token
+
+        self.assertEqual((source / "readme.txt").read_text(encoding="utf-8"), "cloud-edit")
+        self.assertEqual((dest / "readme.txt").read_text(encoding="utf-8"), "cloud-edit")
+
+    def test_cloud_deletion_is_not_restored_from_the_old_assistant_copy(self):
+        token = "1" * 32
+        with self.settings_env() as paths:
+            source = paths["data"] / "admin" / "files" / "Projects"
+            source.mkdir(parents=True)
+            (source / "keep.txt").write_text("keep", encoding="utf-8")
+            (source / "drop.txt").write_text("drop", encoding="utf-8")
+            mount_local_project(token, "/Projects")
+            (source / "drop.txt").unlink()
+            mount_local_project(token, "/Projects")
+            dest = paths["mounts"] / token
+
+        self.assertFalse((source / "drop.txt").exists())
+        self.assertFalse((dest / "drop.txt").exists())
+        self.assertEqual((dest / "keep.txt").read_text(encoding="utf-8"), "keep")
+
+    def test_both_sides_changed_keeps_cloud_and_reports_the_conflict(self):
+        token = "2" * 32
+        with self.settings_env() as paths:
+            source = paths["data"] / "admin" / "files" / "Projects"
+            source.mkdir(parents=True)
+            (source / "readme.txt").write_text("old", encoding="utf-8")
+            mount_local_project(token, "/Projects")
+            dest = paths["mounts"] / token
+            (dest / "readme.txt").write_text("assistant", encoding="utf-8")
+            (source / "readme.txt").write_text("cloud", encoding="utf-8")
+            with self.assertRaises(LocalMountError) as caught:
+                mount_local_project(token, "/Projects")
+
+        self.assertIn("readme.txt", str(caught.exception))
+        self.assertIn("конфликт DSH", str(caught.exception))
+        self.assertEqual((source / "readme.txt").read_text(encoding="utf-8"), "cloud")
+        self.assertEqual((dest / "readme.txt").read_text(encoding="utf-8"), "cloud")
+        self.assertEqual((source / "readme (конфликт DSH).txt").read_text(encoding="utf-8"), "assistant")
+        self.assertEqual((dest / "readme (конфликт DSH).txt").read_text(encoding="utf-8"), "assistant")
+        self.assertIn("readme.txt", (dest / "КОНФЛИКТ.txt").read_text(encoding="utf-8"))
+
     def test_missing_disk_folder_downloads_only_from_loopback(self):
         token = "b" * 32
         server = ThreadingHTTPServer(("127.0.0.1", 0), _WebdavHandler)
