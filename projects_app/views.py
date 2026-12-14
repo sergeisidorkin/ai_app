@@ -212,6 +212,7 @@ from core.cloud_storage import (
     get_any_connected_service_user,
     get_primary_cloud_storage_label,
     get_registration_standard_folders,
+    registration_workspace_storage_label,
     get_selected_root_path,
     get_workspace_result_class,
     is_nextcloud_primary,
@@ -1122,7 +1123,7 @@ def _projects_context(user=None, request=None, focus_registration_ids=None):
         "projects_filter_facets": _projects_filter_facets_payload(filter_facets),
         "projects_year_options": _projects_year_options(filter_facets),
         "projects_status_options": [value for value, _label in ProjectRegistration.STATUS_CHOICES],
-        "primary_cloud_storage_label": get_primary_cloud_storage_label(),
+        "primary_cloud_storage_label": registration_workspace_storage_label(),
         "schedule_items": schedule_items,
         "schedule_projects": schedule_projects,
         "work_items": work_items,
@@ -9346,7 +9347,7 @@ def workspace_folders_list(request):
         {
             "folders": folders,
             "is_custom": is_custom,
-            "storage_label": get_primary_cloud_storage_label(),
+            "storage_label": registration_workspace_storage_label(),
             "role_choices": [
                 {"value": value, "label": label}
                 for value, label in RegistrationWorkspaceFolder.ROLE_CHOICES

@@ -1,0 +1,154 @@
+import os
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from django.test import SimpleTestCase
+
+from projects_app.local_dsh_mount import LocalMountError, mount_local_project
+
+
+class _WebdavHandler(BaseHTTPRequestHandler):
+    def do_PROPFIND(self):
+        path = self.path.split("?", 1)[0]
+        if path.endswith("/note.txt"):
+            self.send_error(404)
+            return
+        body = """<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response><d:href>{path}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+  <d:response><d:href>{path}/note.txt</d:href><d:propstat><d:prop><d:resourcetype/></d:prop></d:propstat></d:response>
+</d:multistatus>
+""".format(path=path).encode()
+        self.send_response(207)
+        self.send_header("Content-Type", "application/xml")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        body = b"local-note"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, fmt, *args):
+        return
+
+
+class LocalDshMountTests(SimpleTestCase):
+    def test_disk_copy_fills_the_token_directory(self):
+        token = "a" * 32
+        with self.settings_env() as paths:
+            source = paths["data"] / "admin" / "files" / "03 Проекты" / "2026" / "Проект"
+            (source / "01 Документы").mkdir(parents=True)
+            (source / "01 Документы" / "readme.txt").write_text("готов", encoding="utf-8")
+            cwd = mount_local_project(token, "/03 Проекты/2026/Проект")
+        copied = paths["mounts"] / token / "01 Документы" / "readme.txt"
+        self.assertEqual(cwd, f"/mnt/dsh-projects/{token}")
+        self.assertEqual(copied.read_text(encoding="utf-8"), "готов")
+
+    def test_repeat_mount_keeps_dsh_edits_and_picks_up_cloud_files(self):
+        token = "e" * 32
+        with self.settings_env() as paths:
+            source = paths["data"] / "admin" / "files" / "Projects"
+            source.mkdir(parents=True)
+            (source / "readme.txt").write_text("old", encoding="utf-8")
+            mount_local_project(token, "/Projects")
+            dest = paths["mounts"] / token
+            (dest / "readme.txt").write_text("edited", encoding="utf-8")
+            (dest / "from-dsh.txt").write_text("created", encoding="utf-8")
+            (source / "from-cloud.txt").write_text("cloud", encoding="utf-8")
+            mount_local_project(token, "/Projects")
+
+        self.assertEqual((dest / "readme.txt").read_text(encoding="utf-8"), "edited")
+        self.assertEqual((dest / "from-dsh.txt").read_text(encoding="utf-8"), "created")
+        self.assertEqual((dest / "from-cloud.txt").read_text(encoding="utf-8"), "cloud")
+        self.assertEqual((source / "readme.txt").read_text(encoding="utf-8"), "edited")
+        self.assertEqual((source / "from-dsh.txt").read_text(encoding="utf-8"), "created")
+
+    def test_missing_disk_folder_downloads_only_from_loopback(self):
+        token = "b" * 32
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _WebdavHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+        with self.settings_env(base_url=f"http://127.0.0.1:{port}", password="secret") as paths:
+            cwd = mount_local_project(token, "/Projects/Alpha")
+        self.assertEqual(cwd, f"/mnt/dsh-projects/{token}")
+        self.assertEqual((paths["mounts"] / token / "note.txt").read_bytes(), b"local-note")
+
+    def test_remote_nextcloud_is_not_contacted(self):
+        token = "c" * 32
+        with self.settings_env(base_url="https://cloud.imcmontanai.ru", password="secret"):
+            with self.assertRaises(LocalMountError) as caught:
+                mount_local_project(token, "/Projects/Alpha")
+        self.assertIn("127.0.0.1", str(caught.exception))
+
+    def test_shell_wrapper_prints_the_container_cwd(self):
+        token = "d" * 32
+        script = Path(__file__).resolve().parents[1] / "deploy" / "dsh" / "mount-project-local.sh"
+        with self.settings_env() as paths:
+            source = paths["data"] / "admin" / "files" / "Projects"
+            source.mkdir(parents=True)
+            (source / "marker.txt").write_text("ok", encoding="utf-8")
+            completed = subprocess.run(
+                [str(script), "mount", token, "/Projects"],
+                check=False,
+                capture_output=True,
+                text=True,
+                env=os.environ.copy(),
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn(f"CONTAINER_CWD=/mnt/dsh-projects/{token}", completed.stdout)
+        self.assertEqual((paths["mounts"] / token / "marker.txt").read_text(encoding="utf-8"), "ok")
+
+    def settings_env(self, *, base_url="", password=""):
+        return _Env(
+            self,
+            base_url=base_url,
+            password=password,
+        )
+
+
+class _Env:
+    def __init__(self, test, *, base_url, password):
+        self.test = test
+        self.base_url = base_url
+        self.password = password
+        self.previous = {}
+
+    def __enter__(self):
+        import tempfile
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.test.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        data = root / "data"
+        mounts = root / "mounts"
+        data.mkdir()
+        mounts.mkdir()
+        values = {
+            "NEXTCLOUD_PROVISIONING_USERNAME": "admin",
+            "NEXTCLOUD_PROVISIONING_TOKEN": self.password,
+            "NEXTCLOUD_BASE_URL": self.base_url,
+            "NEXTCLOUD_INTERNAL_BASE_URL": self.base_url,
+            "NEXTCLOUD_PROVISIONING_BASE_URL": self.base_url,
+            "NEXTCLOUD_LOCAL_DATA_DIR": str(data),
+            "DSH_PROJECT_MOUNTS_HOST": str(mounts),
+        }
+        for key, value in values.items():
+            self.previous[key] = os.environ.get(key)
+            os.environ[key] = value
+        return {"data": data, "mounts": mounts}
+
+    def __exit__(self, exc_type, exc, tb):
+        for key, value in self.previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        return False

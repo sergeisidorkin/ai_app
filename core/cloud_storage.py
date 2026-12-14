@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from django.conf import settings
 from nextcloud_app.services import build_nextcloud_overview
@@ -93,6 +93,42 @@ def is_yandex_disk_primary() -> bool:
     return get_primary_cloud_storage() == CloudStorageSettings.PrimaryStorage.YANDEX_DISK
 
 
+_LOCAL_WORKSPACE_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def local_project_workspace_enabled() -> bool:
+    """True only on the local polygon, when workspace creation should use loopback Nextcloud.
+
+    ``settings.prod`` does not set ``LOCAL_PROJECT_WORKSPACE``. A true flag stays
+    idle unless the configured Nextcloud URL is loopback, so a remote cloud keeps
+    the database primary-storage switch.
+    """
+    if not getattr(settings, "LOCAL_PROJECT_WORKSPACE", False):
+        return False
+    raw = (
+        (getattr(settings, "NEXTCLOUD_PROVISIONING_BASE_URL", "") or "").strip()
+        or (getattr(settings, "NEXTCLOUD_INTERNAL_BASE_URL", "") or "").strip()
+        or (getattr(settings, "NEXTCLOUD_BASE_URL", "") or "").strip()
+    )
+    host = (urlparse(raw).hostname or "").strip().lower()
+    return host in _LOCAL_WORKSPACE_HOSTS
+
+
+def registration_workspace_root() -> str:
+    root = get_nextcloud_root_path()
+    if root:
+        return root
+    if local_project_workspace_enabled():
+        return "/"
+    return ""
+
+
+def registration_workspace_storage_label() -> str:
+    if local_project_workspace_enabled():
+        return CloudStorageSettings.PrimaryStorage.NEXTCLOUD.label
+    return get_primary_cloud_storage_label()
+
+
 def get_primary_cloud_backend() -> CloudStorageBackend:
     settings_obj = get_cloud_storage_settings()
     return CloudStorageBackend(
@@ -127,7 +163,9 @@ def create_project_workspace(user, project):
 
 
 def create_basic_project_workspace_stream(user, project):
-    if is_nextcloud_primary():
+    # The registry button. The local polygon writes into loopback Nextcloud
+    # without changing the database switch that production still uses.
+    if local_project_workspace_enabled() or is_nextcloud_primary():
         from nextcloud_app.workspace import create_basic_project_workspace_stream as create_nextcloud_workspace_stream
 
         return create_nextcloud_workspace_stream(user, project)

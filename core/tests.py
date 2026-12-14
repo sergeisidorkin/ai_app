@@ -25,12 +25,15 @@ from oauth2_provider.models import get_application_model
 from core.dsh import build_dsh_overview
 from core.cloud_storage import (
     CloudStorageNotReadyError,
+    create_basic_project_workspace_stream,
     create_project_workspace,
     get_nextcloud_root_path,
     is_nextcloud_root_configured,
     get_primary_cloud_storage,
     get_user_cloud_launch_url,
     is_yandex_disk_primary,
+    registration_workspace_root,
+    registration_workspace_storage_label,
     set_nextcloud_root_path,
     set_primary_cloud_storage,
     validate_nextcloud_root_path,
@@ -186,6 +189,88 @@ class CloudStorageRoutingTests(TestCase):
 
         with self.assertRaises(CloudStorageNotReadyError):
             create_project_workspace(object(), object())
+
+    @override_settings(
+        LOCAL_PROJECT_WORKSPACE=True,
+        NEXTCLOUD_BASE_URL="http://127.0.0.1:8091",
+        NEXTCLOUD_INTERNAL_BASE_URL="http://127.0.0.1:8091",
+        NEXTCLOUD_PROVISIONING_BASE_URL="http://127.0.0.1:8091",
+    )
+    def test_local_polygon_routes_registry_workspace_to_nextcloud(self):
+        sentinel = object()
+        with patch(
+            "nextcloud_app.workspace.create_basic_project_workspace_stream",
+            return_value=sentinel,
+        ) as nextcloud_stream:
+            routed = create_basic_project_workspace_stream(object(), object())
+
+        self.assertIs(routed, sentinel)
+        nextcloud_stream.assert_called_once()
+        self.assertEqual(get_primary_cloud_storage(), CloudStorageSettings.PrimaryStorage.YANDEX_DISK)
+        self.assertEqual(registration_workspace_root(), "/")
+        self.assertEqual(registration_workspace_storage_label(), "Nextcloud")
+
+    @override_settings(
+        LOCAL_PROJECT_WORKSPACE=True,
+        NEXTCLOUD_BASE_URL="http://127.0.0.1:8091",
+        NEXTCLOUD_INTERNAL_BASE_URL="http://127.0.0.1:8091",
+        NEXTCLOUD_PROVISIONING_BASE_URL="http://127.0.0.1:8091",
+    )
+    def test_local_polygon_stream_does_not_require_a_saved_nextcloud_root(self):
+        from nextcloud_app.workspace import create_basic_project_workspace_stream as stream
+        from projects_app.models import ProjectRegistration
+        from yandexdisk_app.workspace import WorkspaceResult
+
+        user = User.objects.create_user(
+            username="local-workspace",
+            email="local-workspace@example.com",
+            password="Secret123!",
+            is_staff=True,
+        )
+        project = ProjectRegistration.objects.create(number=4242, name="Локальный", year=2026)
+        client = SimpleNamespace(
+            is_configured=True,
+            username="admin",
+            ensure_folder=lambda owner, path: path,
+            ensure_user_share=lambda *args, **kwargs: None,
+            build_files_url=lambda path: "http://127.0.0.1:8091" + path,
+        )
+        with patch("nextcloud_app.workspace.get_nextcloud_root_path", return_value=""):
+            items = list(stream(user, project, client=client))
+
+        self.assertIsInstance(items[-1], WorkspaceResult)
+        self.assertFalse(items[-1].ok)
+        self.assertIn("руководителя проекта", items[-1].message)
+
+    @override_settings(
+        LOCAL_PROJECT_WORKSPACE=True,
+        NEXTCLOUD_BASE_URL="http://127.0.0.1:8091",
+        NEXTCLOUD_INTERNAL_BASE_URL="http://127.0.0.1:8091",
+        NEXTCLOUD_PROVISIONING_BASE_URL="http://127.0.0.1:8091",
+    )
+    def test_local_polygon_keeps_the_other_workspace_action_on_yandex(self):
+        with self.assertRaisesMessage(RuntimeError, "boom"):
+            with patch("yandexdisk_app.workspace.create_project_workspace", side_effect=RuntimeError("boom")):
+                create_project_workspace(object(), object())
+
+    @override_settings(
+        LOCAL_PROJECT_WORKSPACE=True,
+        NEXTCLOUD_BASE_URL="https://cloud.imcmontanai.ru",
+        NEXTCLOUD_INTERNAL_BASE_URL="https://cloud.imcmontanai.ru",
+        NEXTCLOUD_PROVISIONING_BASE_URL="https://cloud.imcmontanai.ru",
+    )
+    def test_local_flag_does_not_redirect_a_remote_nextcloud(self):
+        sentinel = object()
+        with patch(
+            "yandexdisk_app.workspace.create_basic_project_workspace_stream",
+            return_value=sentinel,
+        ) as yandex_stream:
+            routed = create_basic_project_workspace_stream(object(), object())
+
+        self.assertIs(routed, sentinel)
+        yandex_stream.assert_called_once()
+        self.assertEqual(registration_workspace_root(), "")
+        self.assertEqual(registration_workspace_storage_label(), "Яндекс Диск")
 
     @override_settings(
         NEXTCLOUD_OIDC_CLIENT_ID="nextcloud-client",

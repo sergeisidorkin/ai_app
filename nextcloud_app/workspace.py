@@ -12,7 +12,13 @@ from core.cloud_paths import (
     cloud_year_folder,
     normalize_cloud_path,
 )
-from core.cloud_storage import get_nextcloud_root_path, get_primary_cloud_storage_label, is_nextcloud_primary
+from core.cloud_storage import (
+    get_nextcloud_root_path,
+    get_primary_cloud_storage_label,
+    is_nextcloud_primary,
+    local_project_workspace_enabled,
+    registration_workspace_storage_label,
+)
 from policy_app.models import DEPARTMENT_HEAD_GROUP
 from users_app.models import Employee
 from yandexdisk_app.workspace import (
@@ -157,6 +163,8 @@ def create_basic_project_workspace_stream(
         return
 
     base_root = get_nextcloud_root_path()
+    if not base_root and local_project_workspace_enabled():
+        base_root = "/"
     if not base_root:
         yield WorkspaceResult(False, "Не задан корневой каталог Nextcloud в разделе «Подключения».")
         return
@@ -276,7 +284,7 @@ def create_basic_project_workspace_stream(
         },
     )
     mount = attach_project_workspace_to_dsh(workspace)
-    storage_label = get_primary_cloud_storage_label()
+    storage_label = registration_workspace_storage_label()
     if not mount.ok:
         yield WorkspaceResult(
             False,

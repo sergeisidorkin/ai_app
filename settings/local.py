@@ -53,6 +53,13 @@ if _local_office_origin not in OFFICE_DSH_PLUGIN_ORIGINS:
     OFFICE_DSH_PLUGIN_ORIGINS = [*OFFICE_DSH_PLUGIN_ORIGINS, _local_office_origin]
 CONTRACT_PROJECT_ALLOW_LOCAL_FOLDER = True
 PROPOSAL_ALLOW_LOCAL_FOLDER = True
+# Кнопка «Создать рабочее пространство» в реестре на локальном полигоне
+# пишет в Nextcloud на 127.0.0.1. Боевой settings.prod этот флаг не ставит,
+# а при удалённом адресе Nextcloud флаг ничего не переключает.
+LOCAL_PROJECT_WORKSPACE = True
+OFFICE_DSH_MOUNT_SCRIPT = str(BASE_DIR / "deploy" / "dsh" / "mount-project-local.sh")
+OFFICE_DSH_MOUNT_SUDO = False
+OFFICE_DSH_ENV_FILE = ""
 # Под тестами раскладка строк оценивается по метрикам: ONLYOFFICE и LibreOffice не запускаются.
 # Медиа тестов пишется во временный каталог, чтобы загрузка образцов не затирала файлы локальной базы.
 if "test" in sys.argv or any("pytest" in arg for arg in sys.argv):
