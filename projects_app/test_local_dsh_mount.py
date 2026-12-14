@@ -50,6 +50,25 @@ class LocalDshMountTests(SimpleTestCase):
         self.assertEqual(cwd, f"/mnt/dsh-projects/{token}")
         self.assertEqual(copied.read_text(encoding="utf-8"), "готов")
 
+    def test_repeat_mount_keeps_dsh_edits_and_picks_up_cloud_files(self):
+        token = "e" * 32
+        with self.settings_env() as paths:
+            source = paths["data"] / "admin" / "files" / "Projects"
+            source.mkdir(parents=True)
+            (source / "readme.txt").write_text("old", encoding="utf-8")
+            mount_local_project(token, "/Projects")
+            dest = paths["mounts"] / token
+            (dest / "readme.txt").write_text("edited", encoding="utf-8")
+            (dest / "from-dsh.txt").write_text("created", encoding="utf-8")
+            (source / "from-cloud.txt").write_text("cloud", encoding="utf-8")
+            mount_local_project(token, "/Projects")
+
+        self.assertEqual((dest / "readme.txt").read_text(encoding="utf-8"), "edited")
+        self.assertEqual((dest / "from-dsh.txt").read_text(encoding="utf-8"), "created")
+        self.assertEqual((dest / "from-cloud.txt").read_text(encoding="utf-8"), "cloud")
+        self.assertEqual((source / "readme.txt").read_text(encoding="utf-8"), "edited")
+        self.assertEqual((source / "from-dsh.txt").read_text(encoding="utf-8"), "created")
+
     def test_missing_disk_folder_downloads_only_from_loopback(self):
         token = "b" * 32
         server = ThreadingHTTPServer(("127.0.0.1", 0), _WebdavHandler)

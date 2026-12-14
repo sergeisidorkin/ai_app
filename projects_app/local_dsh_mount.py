@@ -14,6 +14,7 @@ import shutil
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import quote, unquote, urlparse
 from urllib.request import Request, urlopen
 
@@ -61,7 +62,39 @@ def _clear_directory(dest: Path) -> None:
             shutil.rmtree(child)
 
 
+def _same_file(left: Path, right: Path) -> bool:
+    left_stat = left.stat()
+    right_stat = right.stat()
+    return left_stat.st_size == right_stat.st_size and left_stat.st_mtime_ns == right_stat.st_mtime_ns
+
+
+def _write_back(dest: Path, source: Path) -> None:
+    """Copy DSH edits into the Nextcloud folder before that folder replaces dest.
+
+    A later chat turn mounts the workspace again. The production davfs mount
+    keeps those writes. This copy has to put them back first, or the refresh
+    deletes files created in the token directory and restores older copies.
+    """
+    if not dest.is_dir():
+        return
+    source.mkdir(parents=True, exist_ok=True)
+    for path in dest.rglob("*"):
+        if path.is_symlink():
+            continue
+        target = source / path.relative_to(dest)
+        if path.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        if not path.is_file():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_file() and _same_file(path, target):
+            continue
+        shutil.copy2(path, target)
+
+
 def _copy_tree(source: Path, dest: Path) -> None:
+    _write_back(dest, source)
     _clear_directory(dest)
     shutil.copytree(source, dest, dirs_exist_ok=True)
 
@@ -115,6 +148,49 @@ def _child_name(parent_path: str, href: str) -> str:
     return name
 
 
+def _dav_status(request: Request) -> int:
+    try:
+        with urlopen(request, timeout=60) as response:
+            response.read()
+            return response.status
+    except HTTPError as exc:
+        exc.read()
+        return exc.code
+
+
+def _mkcol(url: str, authorization: str) -> None:
+    request = Request(url, method="MKCOL")
+    request.add_header("Authorization", authorization)
+    status = _dav_status(request)
+    if status not in {201, 405}:
+        raise LocalMountError(f"Не удалось создать папку в локальном Nextcloud ({status}).")
+
+
+def _put_file(url: str, payload: bytes, authorization: str) -> None:
+    request = Request(url, data=payload, method="PUT")
+    request.add_header("Authorization", authorization)
+    request.add_header("Content-Type", "application/octet-stream")
+    status = _dav_status(request)
+    if status not in {200, 201, 204}:
+        raise LocalMountError(f"Не удалось записать файл в локальный Nextcloud ({status}).")
+
+
+def _upload_tree(url: str, dest: Path, authorization: str) -> None:
+    if not dest.is_dir():
+        return
+    paths = sorted(
+        (path for path in dest.rglob("*") if not path.is_symlink()),
+        key=lambda path: len(path.parts),
+    )
+    for path in paths:
+        child_url = url.rstrip("/") + "/" + quote(path.relative_to(dest).as_posix(), safe="/")
+        if path.is_dir():
+            _mkcol(child_url, authorization)
+            continue
+        if path.is_file():
+            _put_file(child_url, path.read_bytes(), authorization)
+
+
 def _download_tree(url: str, parent_path: str, dest: Path, authorization: str) -> None:
     root = _propfind(url, authorization)
     for node in root.findall(f"{DAV}response"):
@@ -154,9 +230,11 @@ def mirror_from_webdav(
     url = f"{base_url.rstrip('/')}/remote.php/dav/files/{encoded_user}/{encoded_path}"
     parent_path = f"/remote.php/dav/files/{encoded_user}/{disk_path.strip('/')}"
     dest = host_root / token
-    _clear_directory(dest)
+    authorization = _auth_header(username, password)
     try:
-        _download_tree(url, parent_path, dest, _auth_header(username, password))
+        _upload_tree(url, dest, authorization)
+        _clear_directory(dest)
+        _download_tree(url, parent_path, dest, authorization)
     except LocalMountError:
         raise
     except Exception as exc:
