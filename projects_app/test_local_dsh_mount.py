@@ -120,6 +120,44 @@ class LocalDshMountTests(SimpleTestCase):
         self.assertEqual((dest / "readme (конфликт DSH).txt").read_text(encoding="utf-8"), "assistant")
         self.assertIn("readme.txt", (dest / "КОНФЛИКТ.txt").read_text(encoding="utf-8"))
 
+    def test_conflict_report_does_not_replace_an_existing_document(self):
+        token = "3" * 32
+        with self.settings_env() as paths:
+            source = paths["data"] / "admin" / "files" / "Projects"
+            source.mkdir(parents=True)
+            (source / "readme.txt").write_text("old", encoding="utf-8")
+            (source / "КОНФЛИКТ.txt").write_text("заметки пользователя", encoding="utf-8")
+            mount_local_project(token, "/Projects")
+            dest = paths["mounts"] / token
+            (dest / "readme.txt").write_text("assistant", encoding="utf-8")
+            (source / "readme.txt").write_text("cloud", encoding="utf-8")
+            with self.assertRaises(LocalMountError):
+                mount_local_project(token, "/Projects")
+
+        self.assertEqual((source / "КОНФЛИКТ.txt").read_text(encoding="utf-8"), "заметки пользователя")
+        self.assertEqual((dest / "КОНФЛИКТ.txt").read_text(encoding="utf-8"), "заметки пользователя")
+        self.assertIn("readme.txt", (source / "КОНФЛИКТ (2).txt").read_text(encoding="utf-8"))
+
+    def test_conflict_copy_does_not_take_a_pending_assistant_filename(self):
+        token = "4" * 32
+        with self.settings_env() as paths:
+            source = paths["data"] / "admin" / "files" / "Projects"
+            source.mkdir(parents=True)
+            (source / "README").write_text("old", encoding="utf-8")
+            mount_local_project(token, "/Projects")
+            dest = paths["mounts"] / token
+            (dest / "README").write_text("assistant-readme", encoding="utf-8")
+            (dest / "README (конфликт DSH)").write_text("assistant-note", encoding="utf-8")
+            (source / "README").write_text("cloud-readme", encoding="utf-8")
+            with self.assertRaises(LocalMountError):
+                mount_local_project(token, "/Projects")
+
+        self.assertEqual((source / "README").read_text(encoding="utf-8"), "cloud-readme")
+        self.assertEqual((source / "README (конфликт DSH)").read_text(encoding="utf-8"), "assistant-note")
+        self.assertEqual((source / "README (конфликт DSH 2)").read_text(encoding="utf-8"), "assistant-readme")
+        self.assertEqual((dest / "README (конфликт DSH)").read_text(encoding="utf-8"), "assistant-note")
+        self.assertEqual((dest / "README (конфликт DSH 2)").read_text(encoding="utf-8"), "assistant-readme")
+
     def test_missing_disk_folder_downloads_only_from_loopback(self):
         token = "b" * 32
         server = ThreadingHTTPServer(("127.0.0.1", 0), _WebdavHandler)
