@@ -34,6 +34,30 @@ RUN set -eux; \
     npm cache clean --force; \
     rm -rf /var/lib/apt/lists/*
 
+# Office tools for every session. Installed in the image so a session does
+# not download them at runtime. Writer reads and writes docx and exports pdf;
+# Calc does the same for xlsx. Poppler and qpdf read pdf. The Python
+# libraries match the versions already used by the application.
+RUN set -eux; \
+    export DEBIAN_FRONTEND=noninteractive; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        fonts-crosextra-caladea \
+        fonts-crosextra-carlito \
+        fonts-dejavu-core \
+        fonts-liberation \
+        libreoffice-calc \
+        libreoffice-writer \
+        poppler-utils \
+        python3-pip \
+        qpdf \
+        unzip; \
+    python3 -m pip install --no-cache-dir --break-system-packages \
+        "openpyxl==3.1.5" \
+        "pypdf==6.1.3" \
+        "python-docx==1.1.2"; \
+    rm -rf /var/lib/apt/lists/*
+
 ARG DSH_UID=1000
 ARG DSH_GID=1000
 
