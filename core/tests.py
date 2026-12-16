@@ -1458,6 +1458,26 @@ class DshBrandingTests(SimpleTestCase):
         self.assertGreater(pin_at, 0)
         self.assertLess(pin_at, patch_at)
 
+    def test_dsh_image_installs_office_tools_for_sessions(self):
+        dockerfile = (self.repo_root / "deploy" / "dsh" / "Dockerfile").read_text(encoding="utf-8")
+        for package in (
+            "libreoffice-writer",
+            "libreoffice-calc",
+            "fonts-liberation",
+            "fonts-dejavu-core",
+            "fonts-crosextra-carlito",
+            "fonts-crosextra-caladea",
+            "poppler-utils",
+            "qpdf",
+            "unzip",
+            "python3-pip",
+            "python-docx==1.1.2",
+            "openpyxl==3.1.5",
+            "pypdf==6.1.3",
+        ):
+            self.assertIn(package, dockerfile)
+        self.assertLess(dockerfile.find("libreoffice-writer"), dockerfile.find("USER "))
+
     def test_django_deploy_syncs_dsh_sidecar_when_it_changes(self):
         workflow = (self.repo_root / ".github" / "workflows" / "deploy.yml").read_text(
             encoding="utf-8"
