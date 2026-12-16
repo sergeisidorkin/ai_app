@@ -17,8 +17,23 @@ def _bundled_skills_root() -> Path:
     return Path(settings.BASE_DIR) / "deploy" / "dsh" / "skills"
 
 
+def _compose_skills_root() -> Path | None:
+    raw = (getattr(settings, "DSH_COMPOSE_DIR", "") or "").strip()
+    return Path(raw).expanduser() / "skills" if raw else None
+
+
 def _skill_roots() -> list[Path]:
+    """Bundled copies, then the live mount the DSH UI writes, then DSH_HOME.
+
+    Production leaves ``DSH_HOME`` empty. The container stores skills on the
+    compose bind mount ``${DSH_COMPOSE_DIR}/skills`` (``/opt/dsh/skills``).
+    A skill created in the harness UI lives only there, so the project form
+    must read that directory or the new name never appears in the select.
+    """
     roots = [_bundled_skills_root()]
+    compose = _compose_skills_root()
+    if compose is not None:
+        roots.append(compose)
     home = _dsh_home()
     if home is not None:
         roots.append(home / "skills")
