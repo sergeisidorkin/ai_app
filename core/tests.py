@@ -1334,6 +1334,38 @@ class DshBrandingTests(SimpleTestCase):
         self.assertLess(updated.find("llm-pi-ai:"), updated.find("    sglang:"))
         self.assertLess(updated.find("    sglang:"), updated.find("  maxRetries:"))
 
+    def test_preset_fiber_patch_rewrites_only_the_lookup(self):
+        import importlib.util
+
+        script = self.repo_root / "deploy" / "dsh" / "patch-agent-preset-fiber.py"
+        spec = importlib.util.spec_from_file_location("patch_agent_preset_fiber", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            preset = root / "@deepseek-ai" / "dsh-agent-presets" / "lib"
+            preset.mkdir(parents=True)
+            (preset.parent / "package.json").write_text("{}", encoding="utf-8")
+            source = preset / "index.js"
+            source.write_text(
+                "withinFiber(impl.fiber, mount)\n"
+                "other(impl.fiber)\n",
+                encoding="utf-8",
+            )
+            unrelated = root / "elsewhere.js"
+            unrelated.write_text("withinFiber(impl.fiber, mount)\n", encoding="utf-8")
+            rewritten, already = module.patch_preset_fiber_lookups(root)
+            self.assertEqual((rewritten, already), (1, 0))
+            patched = source.read_text(encoding="utf-8")
+            self.assertEqual(
+                patched,
+                "withinFiber(impl.ctx.fiber, mount)\nother(impl.fiber)\n",
+            )
+            self.assertIn("impl.fiber", unrelated.read_text(encoding="utf-8"))
+            again, already_again = module.patch_preset_fiber_lookups(root)
+            self.assertEqual((again, already_again), (0, 1))
+            self.assertEqual(source.read_text(encoding="utf-8"), patched)
+
     def test_django_deploy_syncs_dsh_sidecar_when_it_changes(self):
         workflow = (self.repo_root / ".github" / "workflows" / "deploy.yml").read_text(
             encoding="utf-8"
@@ -1366,6 +1398,7 @@ class DshBrandingTests(SimpleTestCase):
             self.assertIn("SIDECAR_CHANGED=1", result.stdout)
             copied = dest / "branding" / "logo.svg"
             self.assertTrue((dest / "apply-brand.sh").is_file())
+            self.assertTrue((dest / "patch-agent-preset-fiber.py").is_file())
             self.assertTrue((dest / "plugins" / "imc-brand" / "index.js").is_file())
             sort_skill = dest / "skills" / "checklist-file-sort" / "SKILL.md"
             self.assertTrue(sort_skill.is_file())
