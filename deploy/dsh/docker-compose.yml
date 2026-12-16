@@ -42,6 +42,10 @@ services:
       # Shared with Django checklist sort: host .../workspace/sort-runs <-> /workspace/sort-runs
       - "${ROOT:-./data}/workspace:/workspace"
       - "${ROOT:-./data}/skills:/home/node/.dsh/skills"
+      # The image ignores NODE_OPTIONS. These two files make the running
+      # container load the SiliconFlow preload without a rebuild.
+      - ./docker-entrypoint.sh:/usr/local/bin/dsh-entrypoint:ro
+      - ./siliconflow-fetch-preload.cjs:/usr/local/share/dsh/siliconflow-fetch-preload.cjs:ro
       # One davfs mount per new project. The host directory is rshared so mounts
       # made after the container starts show up here. Session cwd is one token
       # directory, never this whole tree and never /workspace.

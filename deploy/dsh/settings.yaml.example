@@ -11,6 +11,9 @@ llm-pi-ai:
       displayName: SiliconFlow
       apiKeyEnv: SILICONFLOW_API_KEY
       api: openai-completions
+      # The DSH process loads siliconflow-fetch-preload.cjs. This gateway
+      # never answers an oversized tool body, and a streamed tool call
+      # does not send finish_reason. The preload repairs both before fetch.
       baseURL: https://api.siliconflow.com/v1
       compat:
         supportsDeveloperRole: false

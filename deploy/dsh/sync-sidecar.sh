@@ -43,6 +43,7 @@ FILES=(
   mount-project-webdav.sh
   settings.yaml.example
   settings.ollama.yaml.example
+  siliconflow-fetch-preload.cjs
   branding/brand.yaml
   branding/logo.svg
   plugins/imc-brand/package.json
