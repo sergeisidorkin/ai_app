@@ -51,6 +51,7 @@ RUN set -eux; \
 
 COPY docker-entrypoint.sh /usr/local/bin/dsh-entrypoint
 COPY merge-sglang-provider.py /usr/local/bin/dsh-merge-sglang
+COPY patch-agent-preset-fiber.py /usr/local/bin/dsh-patch-agent-preset-fiber
 COPY container-healthcheck.sh /usr/local/bin/dsh-container-healthcheck
 COPY apply-brand.sh /usr/local/bin/dsh-apply-brand
 COPY settings.yaml.example /usr/local/share/dsh/settings.yaml.example
@@ -60,6 +61,7 @@ COPY plugins/imc-brand /usr/local/share/dsh/plugins/imc-brand
 RUN chmod 0755 \
         /usr/local/bin/dsh-entrypoint \
         /usr/local/bin/dsh-merge-sglang \
+        /usr/local/bin/dsh-patch-agent-preset-fiber \
         /usr/local/bin/dsh-container-healthcheck \
         /usr/local/bin/dsh-apply-brand \
     && chmod -R a+rX /usr/local/share/dsh
@@ -100,6 +102,12 @@ for path in found[1:]:
     linked += 1
 print(f"deduped {linked} copies of {name} {canonical_version}")
 PY
+
+# dsh-agent-presets 0.1.5-rc.1 reads impl.fiber, but Cordis keeps the fiber on
+# impl.ctx. Resume of a standard-preset session then throws
+# "Cannot read properties of undefined (reading 'parent')".
+RUN python3 /usr/local/bin/dsh-patch-agent-preset-fiber \
+        /usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules
 
 USER ${DSH_UID}:${DSH_GID}
 WORKDIR /workspace

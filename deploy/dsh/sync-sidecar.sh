@@ -34,6 +34,7 @@ FILES=(
   docker-compose.ollama.yml
   docker-entrypoint.sh
   merge-sglang-provider.py
+  patch-agent-preset-fiber.py
   apply-brand.sh
   sync-sidecar.sh
   container-healthcheck.sh
