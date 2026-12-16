@@ -81,6 +81,7 @@ COPY container-healthcheck.sh /usr/local/bin/dsh-container-healthcheck
 COPY apply-brand.sh /usr/local/bin/dsh-apply-brand
 COPY settings.yaml.example /usr/local/share/dsh/settings.yaml.example
 COPY settings.ollama.yaml.example /usr/local/share/dsh/settings.ollama.yaml.example
+COPY siliconflow-fetch-preload.cjs /usr/local/share/dsh/siliconflow-fetch-preload.cjs
 COPY branding /usr/local/share/dsh/branding
 COPY plugins/imc-brand /usr/local/share/dsh/plugins/imc-brand
 RUN chmod 0755 \

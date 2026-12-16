@@ -1,6 +1,7 @@
 import re
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1099,6 +1100,38 @@ class DshBrandingTests(SimpleTestCase):
         default_model = next(model for model in models if model["id"] == "Qwen/Qwen3.5-27B")
         self.assertIn("off", default_model["reasoningEfforts"])
         self.assertNotIn(False, default_model["reasoningEfforts"])
+
+    def test_siliconflow_preload_fits_tool_calls_and_is_wired(self):
+        preload = self.repo_root / "deploy" / "dsh" / "siliconflow-fetch-preload.cjs"
+        compose = (self.repo_root / "deploy" / "dsh" / "docker-compose.yml").read_text(
+            encoding="utf-8"
+        )
+        dockerfile = (self.repo_root / "deploy" / "dsh" / "Dockerfile").read_text(
+            encoding="utf-8"
+        )
+        sync = (self.repo_root / "deploy" / "dsh" / "sync-sidecar.sh").read_text(
+            encoding="utf-8"
+        )
+        entrypoint = (
+            self.repo_root / "deploy" / "dsh" / "docker-entrypoint.sh"
+        ).read_text(encoding="utf-8")
+        self.assertTrue(preload.is_file())
+        self.assertIn("siliconflow-fetch-preload.cjs", compose)
+        self.assertIn("docker-entrypoint.sh:/usr/local/bin/dsh-entrypoint:ro", compose)
+        self.assertIn("siliconflow-fetch-preload.cjs", dockerfile)
+        self.assertIn("siliconflow-fetch-preload.cjs", sync)
+        self.assertIn("node --require", entrypoint)
+        self.assertIn("siliconflow-fetch-preload.cjs", entrypoint)
+        node = shutil.which("node")
+        if not node:
+            return
+        result = subprocess.run(
+            [node, str(preload), "--self-test"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_reasoning_levels_follow_installed_model_scale(self):
         from unittest.mock import patch

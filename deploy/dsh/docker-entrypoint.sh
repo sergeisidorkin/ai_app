@@ -62,8 +62,18 @@ elif [[ "${1:-}" == --profile && "${2:-}" == web ]]; then
   web_mode=true
 fi
 
+# Node in this image ignores NODE_OPTIONS, so the SiliconFlow fetch preload
+# has to be passed as a real --require. Without it, tool calls either get no
+# response or a stream that never finishes, and the UI records llmMs 0.
+preload="/usr/local/share/dsh/siliconflow-fetch-preload.cjs"
+if [[ -f "$preload" ]]; then
+  dsh_cmd=(node --require "$preload" "$(command -v dsh)")
+else
+  dsh_cmd=(dsh)
+fi
+
 if ! $web_mode; then
-  exec dsh "${dsh_args[@]}"
+  exec "${dsh_cmd[@]}" "${dsh_args[@]}"
 fi
 
 if [[ -x /usr/local/bin/dsh-apply-brand ]]; then
@@ -75,7 +85,7 @@ fi
 for argument in "${dsh_args[@]}"; do
   case "$argument" in
     --dump-config|--dump-default-config|-h|--help)
-      exec dsh "${dsh_args[@]}"
+      exec "${dsh_cmd[@]}" "${dsh_args[@]}"
       ;;
   esac
 done
@@ -122,7 +132,7 @@ capture_dsh_output() {
   done
 }
 
-dsh "${dsh_args[@]}" \
+"${dsh_cmd[@]}" "${dsh_args[@]}" \
   > >(capture_dsh_output 1) \
   2> >(capture_dsh_output 2) &
 dsh_pid=$!
