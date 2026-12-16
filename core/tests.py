@@ -1553,6 +1553,22 @@ class DshCatalogTests(SimpleTestCase):
                 models = dict(list_dsh_models())
                 self.assertEqual(models, {"test/model-1": "Test Model"})
 
+    def test_lists_skills_written_by_the_harness_ui(self):
+        from core.dsh_catalog import list_dsh_skills
+
+        with tempfile.TemporaryDirectory() as raw:
+            compose = Path(raw)
+            skill_dir = compose / "skills" / "test"
+            skill_dir.mkdir(parents=True)
+            (skill_dir / "SKILL.md").write_text(
+                "---\nname: test\ndescription: test skill\n---\n\nПроверь на ошибки\n",
+                encoding="utf-8",
+            )
+            with override_settings(DSH_HOME="", DSH_COMPOSE_DIR=str(compose)):
+                skills = dict(list_dsh_skills())
+            self.assertIn("test", skills)
+            self.assertIn("checklist-file-sort", skills)
+
     def test_groups_models_by_provider_display_name(self):
         from core.dsh_catalog import list_dsh_model_groups, list_dsh_models
 
