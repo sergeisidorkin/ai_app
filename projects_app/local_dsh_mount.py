@@ -111,7 +111,24 @@ def _save_baseline(path: Path, files: dict[str, str]) -> None:
     temporary.replace(path)
 
 
-def _conflict_rel(source: Path, rel: str) -> str:
+def _reserved_names(source: Path, plan: list[tuple[str, str]]) -> set[str]:
+    """Names a conflict copy must not reuse.
+
+    A pending deletion stays reserved until that action runs, otherwise the
+    copy can land on the path and the later delete removes it. Directories and
+    symlinks are reserved too: writing a file there would replace or follow them.
+    """
+    reserved: set[str] = set()
+    if source.is_dir():
+        for path in source.rglob("*"):
+            reserved.add(path.relative_to(source).as_posix())
+    for action, rel in plan:
+        if action == "put":
+            reserved.add(rel)
+    return reserved
+
+
+def _claim_rel(reserved: set[str], rel: str) -> str:
     path = PurePosixPath(rel)
     suffix = path.suffix
     stem = path.stem if suffix else path.name
@@ -121,8 +138,19 @@ def _conflict_rel(source: Path, rel: str) -> str:
         marker = "конфликт DSH" if number == 1 else f"конфликт DSH {number}"
         candidate = f"{stem} ({marker}){suffix}"
         relative = candidate if str(parent) == "." else f"{parent.as_posix()}/{candidate}"
-        if not (source / relative).exists():
+        if relative not in reserved:
+            reserved.add(relative)
             return relative
+        number += 1
+
+
+def _claim_report(reserved: set[str]) -> str:
+    number = 1
+    while True:
+        name = "КОНФЛИКТ.txt" if number == 1 else f"КОНФЛИКТ ({number}).txt"
+        if name not in reserved:
+            reserved.add(name)
+            return name
         number += 1
 
 
@@ -151,6 +179,15 @@ def _plan_local_changes(dest: Path, baseline: dict[str, str], remote: dict[str, 
 
 
 def _apply_plan(source: Path, dest: Path, plan: list[tuple[str, str]]) -> list[str]:
+    reserved = _reserved_names(source, plan)
+    conflict_copies: dict[str, str] = {}
+    for action, rel in plan:
+        if action != "conflict":
+            continue
+        origin = dest / rel
+        if origin.is_file() and not origin.is_symlink():
+            conflict_copies[rel] = _claim_rel(reserved, rel)
+    report_name = _claim_report(reserved) if any(action == "conflict" for action, _rel in plan) else ""
     conflicts: list[str] = []
     for action, rel in plan:
         if action == "put":
@@ -164,11 +201,11 @@ def _apply_plan(source: Path, dest: Path, plan: list[tuple[str, str]]) -> list[s
                 target.unlink()
             continue
         conflicts.append(rel)
-        origin = dest / rel
-        if origin.is_file() and not origin.is_symlink():
-            kept = source / _conflict_rel(source, rel)
+        kept_rel = conflict_copies.get(rel)
+        if kept_rel:
+            kept = source / kept_rel
             kept.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(origin, kept)
+            shutil.copy2(dest / rel, kept)
     if conflicts:
         lines = [
             "Эти файлы изменены и в папке ассистента, и в Nextcloud.",
@@ -176,7 +213,7 @@ def _apply_plan(source: Path, dest: Path, plan: list[tuple[str, str]]) -> list[s
             "",
         ]
         lines.extend(conflicts)
-        (source / "КОНФЛИКТ.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (source / report_name).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return conflicts
 
 
