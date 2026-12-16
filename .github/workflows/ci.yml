@@ -20,7 +20,9 @@ jobs:
 
     services:
       postgres:
-        image: postgres:15
+        # GitHub runners pull Docker Hub anonymously and get HTTP 429 before
+        # the job starts. This mirror serves the same official postgres:15 image.
+        image: mirror.gcr.io/library/postgres:15
         env:
           POSTGRES_DB: test_ai_app
           POSTGRES_USER: postgres
