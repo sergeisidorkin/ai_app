@@ -51,6 +51,7 @@ RUN set -eux; \
 
 COPY docker-entrypoint.sh /usr/local/bin/dsh-entrypoint
 COPY merge-sglang-provider.py /usr/local/bin/dsh-merge-sglang
+COPY pin-cordis-packages.py /usr/local/bin/dsh-pin-cordis
 COPY patch-agent-preset-fiber.py /usr/local/bin/dsh-patch-agent-preset-fiber
 COPY container-healthcheck.sh /usr/local/bin/dsh-container-healthcheck
 COPY apply-brand.sh /usr/local/bin/dsh-apply-brand
@@ -61,6 +62,7 @@ COPY plugins/imc-brand /usr/local/share/dsh/plugins/imc-brand
 RUN chmod 0755 \
         /usr/local/bin/dsh-entrypoint \
         /usr/local/bin/dsh-merge-sglang \
+        /usr/local/bin/dsh-pin-cordis \
         /usr/local/bin/dsh-patch-agent-preset-fiber \
         /usr/local/bin/dsh-container-healthcheck \
         /usr/local/bin/dsh-apply-brand \
@@ -103,11 +105,14 @@ for path in found[1:]:
 print(f"deduped {linked} copies of {name} {canonical_version}")
 PY
 
-# dsh-agent-presets 0.1.5-rc.1 reads impl.fiber, but Cordis keeps the fiber on
-# impl.ctx. Resume of a standard-preset session then throws
-# "Cannot read properties of undefined (reading 'parent')".
+# npm install floats Cordis to 4.2.0 and include to 1.2.0. Presets 0.1.5-rc.3
+# need Cordis 4.0.2, loader 1.0.3 and include 1.0.7 or the web process exits
+# before it listens. Cordis 4.0.2 keeps the service fiber on impl.fiber, so
+# the following lookup rewrite leaves that set unchanged.
+RUN python3 /usr/local/bin/dsh-pin-cordis \
+        /usr/local/lib/node_modules
 RUN python3 /usr/local/bin/dsh-patch-agent-preset-fiber \
-        /usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules
+        /usr/local/lib/node_modules
 
 USER ${DSH_UID}:${DSH_GID}
 WORKDIR /workspace

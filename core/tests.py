@@ -1366,6 +1366,98 @@ class DshBrandingTests(SimpleTestCase):
             self.assertEqual((again, already_again), (0, 1))
             self.assertEqual(source.read_text(encoding="utf-8"), patched)
 
+    def test_preset_fiber_patch_skips_cordis_4_0_2(self):
+        import importlib.util
+
+        script = self.repo_root / "deploy" / "dsh" / "patch-agent-preset-fiber.py"
+        spec = importlib.util.spec_from_file_location("patch_agent_preset_fiber", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            cordis = root / "@deepseek-ai" / "cordis"
+            cordis.mkdir(parents=True)
+            (cordis / "package.json").write_text(
+                '{"name": "@deepseek-ai/cordis", "version": "4.0.2"}',
+                encoding="utf-8",
+            )
+            preset = root / "@deepseek-ai" / "dsh-agent-presets" / "lib"
+            preset.mkdir(parents=True)
+            (preset.parent / "package.json").write_text("{}", encoding="utf-8")
+            source = preset / "index.js"
+            original = "withinFiber(impl.fiber, mount)\n"
+            source.write_text(original, encoding="utf-8")
+            self.assertEqual(module.main(["dsh-patch-agent-preset-fiber", str(root)]), 0)
+            self.assertEqual(source.read_text(encoding="utf-8"), original)
+
+    def test_pin_cordis_packages_replaces_floated_copies(self):
+        import importlib.util
+
+        script = self.repo_root / "deploy" / "dsh" / "pin-cordis-packages.py"
+        spec = importlib.util.spec_from_file_location("pin_cordis_packages", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            extracted = {}
+            for package_name, version in module.PINS.items():
+                short = package_name.split("/", 1)[1]
+                source = root / "extracted" / short
+                source.mkdir(parents=True)
+                (source / "package.json").write_text(
+                    json.dumps({"name": package_name, "version": version}),
+                    encoding="utf-8",
+                )
+                (source / "marker.txt").write_text(version, encoding="utf-8")
+                extracted[package_name] = source
+                installed = root / "node_modules" / "@deepseek-ai" / short
+                installed.mkdir(parents=True)
+                (installed / "package.json").write_text(
+                    json.dumps({"name": package_name, "version": "9.9.9"}),
+                    encoding="utf-8",
+                )
+                (installed / "stale.txt").write_text("old", encoding="utf-8")
+            other = root / "node_modules" / "@deepseek-ai" / "dsh-agent-presets"
+            other.mkdir(parents=True)
+            (other / "package.json").write_text(
+                '{"name": "@deepseek-ai/dsh-agent-presets", "version": "0.1.5-rc.3"}',
+                encoding="utf-8",
+            )
+            replaced = module.pin_cordis_packages(root / "node_modules", extracted)
+            self.assertEqual(replaced["@deepseek-ai/cordis"], 1)
+            self.assertEqual(replaced["@deepseek-ai/cordis-plugin-loader"], 1)
+            self.assertEqual(replaced["@deepseek-ai/cordis-plugin-include"], 1)
+            pinned = json.loads(
+                (root / "node_modules" / "@deepseek-ai" / "cordis" / "package.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(pinned["version"], "4.0.2")
+            self.assertFalse((root / "node_modules" / "@deepseek-ai" / "cordis" / "stale.txt").exists())
+            self.assertEqual(
+                (root / "node_modules" / "@deepseek-ai" / "cordis" / "marker.txt").read_text(
+                    encoding="utf-8"
+                ),
+                "4.0.2",
+            )
+            self.assertIn(
+                "0.1.5-rc.3",
+                (other / "package.json").read_text(encoding="utf-8"),
+            )
+
+    def test_dsh_image_pins_cordis_before_the_fiber_lookup(self):
+        dockerfile = (self.repo_root / "deploy" / "dsh" / "Dockerfile").read_text(encoding="utf-8")
+        pin_script = (self.repo_root / "deploy" / "dsh" / "pin-cordis-packages.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('"@deepseek-ai/cordis": "4.0.2"', pin_script)
+        self.assertIn('"@deepseek-ai/cordis-plugin-loader": "1.0.3"', pin_script)
+        self.assertIn('"@deepseek-ai/cordis-plugin-include": "1.0.7"', pin_script)
+        pin_at = dockerfile.find("dsh-pin-cordis")
+        patch_at = dockerfile.find("dsh-patch-agent-preset-fiber")
+        self.assertGreater(pin_at, 0)
+        self.assertLess(pin_at, patch_at)
+
     def test_django_deploy_syncs_dsh_sidecar_when_it_changes(self):
         workflow = (self.repo_root / ".github" / "workflows" / "deploy.yml").read_text(
             encoding="utf-8"
@@ -1398,6 +1490,7 @@ class DshBrandingTests(SimpleTestCase):
             self.assertIn("SIDECAR_CHANGED=1", result.stdout)
             copied = dest / "branding" / "logo.svg"
             self.assertTrue((dest / "apply-brand.sh").is_file())
+            self.assertTrue((dest / "pin-cordis-packages.py").is_file())
             self.assertTrue((dest / "patch-agent-preset-fiber.py").is_file())
             self.assertTrue((dest / "plugins" / "imc-brand" / "index.js").is_file())
             sort_skill = dest / "skills" / "checklist-file-sort" / "SKILL.md"
