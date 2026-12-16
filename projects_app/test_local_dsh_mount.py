@@ -158,6 +158,56 @@ class LocalDshMountTests(SimpleTestCase):
         self.assertEqual((dest / "README (конфликт DSH)").read_text(encoding="utf-8"), "assistant-note")
         self.assertEqual((dest / "README (конфликт DSH 2)").read_text(encoding="utf-8"), "assistant-readme")
 
+    def test_conflict_copy_survives_a_pending_delete_of_the_same_name(self):
+        token = "5" * 32
+        with self.settings_env() as paths:
+            source = paths["data"] / "admin" / "files" / "Projects"
+            source.mkdir(parents=True)
+            (source / "README").write_text("old", encoding="utf-8")
+            (source / "README (конфликт DSH)").write_text("old-note", encoding="utf-8")
+            mount_local_project(token, "/Projects")
+            dest = paths["mounts"] / token
+            (dest / "README").write_text("assistant-readme", encoding="utf-8")
+            (dest / "README (конфликт DSH)").unlink()
+            (source / "README").write_text("cloud-readme", encoding="utf-8")
+            with self.assertRaises(LocalMountError):
+                mount_local_project(token, "/Projects")
+
+        self.assertEqual((source / "README").read_text(encoding="utf-8"), "cloud-readme")
+        self.assertFalse((source / "README (конфликт DSH)").exists())
+        self.assertEqual((source / "README (конфликт DSH 2)").read_text(encoding="utf-8"), "assistant-readme")
+        self.assertFalse((dest / "README (конфликт DSH)").exists())
+        self.assertEqual((dest / "README (конфликт DSH 2)").read_text(encoding="utf-8"), "assistant-readme")
+
+    def test_conflict_copy_does_not_enter_an_existing_directory_or_symlink(self):
+        token = "6" * 32
+        with self.settings_env() as paths:
+            source = paths["data"] / "admin" / "files" / "Projects"
+            source.mkdir(parents=True)
+            (source / "README").write_text("old", encoding="utf-8")
+            nested = source / "README (конфликт DSH)"
+            nested.mkdir()
+            (nested / "README").write_text("inside-dir", encoding="utf-8")
+            (source / "other.txt").write_text("other", encoding="utf-8")
+            (source / "NOTE (конфликт DSH)").symlink_to("other.txt")
+            (source / "NOTE").write_text("old-note", encoding="utf-8")
+            mount_local_project(token, "/Projects")
+            dest = paths["mounts"] / token
+            (dest / "README").write_text("assistant-readme", encoding="utf-8")
+            (dest / "NOTE").write_text("assistant-note", encoding="utf-8")
+            (source / "README").write_text("cloud-readme", encoding="utf-8")
+            (source / "NOTE").write_text("cloud-note", encoding="utf-8")
+            with self.assertRaises(LocalMountError):
+                mount_local_project(token, "/Projects")
+
+        self.assertEqual((source / "README (конфликт DSH)" / "README").read_text(encoding="utf-8"), "inside-dir")
+        self.assertEqual((source / "README (конфликт DSH 2)").read_text(encoding="utf-8"), "assistant-readme")
+        self.assertEqual((source / "other.txt").read_text(encoding="utf-8"), "other")
+        self.assertTrue((source / "NOTE (конфликт DSH)").is_symlink())
+        self.assertEqual((source / "NOTE (конфликт DSH 2)").read_text(encoding="utf-8"), "assistant-note")
+        self.assertEqual((dest / "README (конфликт DSH)" / "README").read_text(encoding="utf-8"), "inside-dir")
+        self.assertEqual((dest / "other.txt").read_text(encoding="utf-8"), "other")
+
     def test_missing_disk_folder_downloads_only_from_loopback(self):
         token = "b" * 32
         server = ThreadingHTTPServer(("127.0.0.1", 0), _WebdavHandler)

@@ -112,15 +112,18 @@ def _save_baseline(path: Path, files: dict[str, str]) -> None:
 
 
 def _reserved_names(source: Path, plan: list[tuple[str, str]]) -> set[str]:
+    """Names a conflict copy must not reuse.
+
+    A pending deletion stays reserved until that action runs, otherwise the
+    copy can land on the path and the later delete removes it. Directories and
+    symlinks are reserved too: writing a file there would replace or follow them.
+    """
     reserved: set[str] = set()
     if source.is_dir():
         for path in source.rglob("*"):
-            if path.is_file() and not path.is_symlink():
-                reserved.add(path.relative_to(source).as_posix())
+            reserved.add(path.relative_to(source).as_posix())
     for action, rel in plan:
-        if action == "delete":
-            reserved.discard(rel)
-        elif action == "put":
+        if action == "put":
             reserved.add(rel)
     return reserved
 
