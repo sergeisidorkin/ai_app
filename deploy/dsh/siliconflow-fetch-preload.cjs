@@ -15,13 +15,18 @@ function encodedSize(value) {
   return Buffer.byteLength(JSON.stringify(value))
 }
 
-function stripSchemaDescriptions(node) {
-  if (Array.isArray(node)) return node.map(stripSchemaDescriptions)
+// Keys whose object values are maps of user-chosen names, not schema keywords.
+// bash, subagent and subagent_fork all have a parameter literally named
+// description; deleting that key makes required: ["description"] unsatisfiable.
+const PROPERTY_MAPS = new Set(["properties", "patternProperties", "dependentSchemas"])
+
+function stripSchemaDescriptions(node, inPropertyMap = false) {
+  if (Array.isArray(node)) return node.map((item) => stripSchemaDescriptions(item, false))
   if (!node || typeof node !== "object") return node
   const copy = {}
   for (const [key, value] of Object.entries(node)) {
-    if (key === "description") continue
-    copy[key] = stripSchemaDescriptions(value)
+    if (!inPropertyMap && key === "description") continue
+    copy[key] = stripSchemaDescriptions(value, !inPropertyMap && PROPERTY_MAPS.has(key))
   }
   return copy
 }
@@ -247,10 +252,13 @@ function selfTest() {
         description: "word ".repeat(400),
         parameters: {
           type: "object",
+          description: "schema annotation",
           properties: {
             command: { type: "string", description: "do the thing ".repeat(80) },
+            description: { type: "string", description: "field annotation" },
           },
-          required: ["command"],
+          required: ["command", "description"],
+          additionalProperties: false,
         },
       },
     })
@@ -272,8 +280,14 @@ function selfTest() {
   assert.strictEqual(fittedBody.enable_thinking, false)
   assert.strictEqual(fittedBody.tools.length, 27)
   assert.strictEqual(fittedBody.tools[3].function.name, "tool_3")
-  assert.strictEqual(fittedBody.tools[0].function.parameters.properties.command.type, "string")
-  assert.strictEqual(fittedBody.tools[0].function.parameters.properties.command.description, undefined)
+  const fittedParams = fittedBody.tools[0].function.parameters
+  assert.strictEqual(fittedParams.description, undefined)
+  assert.strictEqual(fittedParams.additionalProperties, false)
+  assert.deepStrictEqual(fittedParams.required, ["command", "description"])
+  assert.strictEqual(fittedParams.properties.command.type, "string")
+  assert.strictEqual(fittedParams.properties.command.description, undefined)
+  assert.strictEqual(fittedParams.properties.description.type, "string")
+  assert.strictEqual(fittedParams.properties.description.description, undefined)
 
   const sse = completionToSse({
     id: "chatcmpl-test",
