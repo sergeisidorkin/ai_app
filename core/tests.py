@@ -1049,7 +1049,11 @@ class DshBrandingTests(SimpleTestCase):
         self.assertEqual(logo.read_bytes(), favicon.read_bytes())
 
     def test_apply_and_sync_scripts_are_valid_bash(self):
-        for rel in ("deploy/dsh/apply-brand.sh", "deploy/dsh/sync-sidecar.sh"):
+        for rel in (
+            "deploy/dsh/apply-brand.sh",
+            "deploy/dsh/sync-sidecar.sh",
+            "deploy/dsh/mount-project-webdav.sh",
+        ):
             script = self.repo_root / rel
             result = subprocess.run(
                 ["bash", "-n", str(script)],
@@ -1058,6 +1062,46 @@ class DshBrandingTests(SimpleTestCase):
                 text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_webdav_mount_url_stays_raw_and_auth_uses_stdin(self):
+        script = self.repo_root / "deploy" / "dsh" / "mount-project-webdav.sh"
+        source = script.read_text(encoding="utf-8")
+        self.assertIn('username=$user_name', source)
+        self.assertIn("printf '%s\\n' \"$password\" | LC_ALL=C.UTF-8 mount -t davfs", source)
+        self.assertNotIn("secrets=$", source)
+        self.assertNotIn("secret_file", source)
+        self.assertNotIn("urllib.parse.quote", source)
+        env = os.environ.copy()
+        env.update(
+            {
+                "NEXTCLOUD_INTERNAL_BASE_URL": "http://127.0.0.1:8091",
+                "NEXTCLOUD_PROVISIONING_USERNAME": "admin",
+                "NEXTCLOUD_PROVISIONING_TOKEN": "test-token",
+            }
+        )
+        result = subprocess.run(
+            [
+                "bash",
+                str(script),
+                "print-url",
+                "a" * 32,
+                "/IMCM/03 Проекты/2026/382300010RU RFR Чукотка",
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Проекты", result.stdout)
+        self.assertIn(" ", result.stdout)
+        self.assertNotIn("%20", result.stdout)
+        self.assertNotIn("%25", result.stdout)
+        self.assertIn(
+            "WEBDAV_URL=http://127.0.0.1:8091/remote.php/dav/files/admin/IMCM/03 Проекты/2026/382300010RU RFR Чукотка",
+            result.stdout,
+        )
+        self.assertIn("MOUNT_AUTH=username-stdin", result.stdout)
 
     def test_local_dsh_registers_siliconflow_qwen_default(self):
         import yaml
