@@ -2472,6 +2472,15 @@ class OpenCodeCtlValidationTests(SimpleTestCase):
             env=env,
         )
 
+    def test_dockerfile_installs_opencode_without_leaving_tmp_binary(self):
+        dockerfile = (self.repo_root / "deploy" / "opencode" / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("tar -xzf /tmp/opencode-linux-x64.tar.gz -C /tmp/opencode-extract;", dockerfile)
+        self.assertNotIn("tar -xzf /tmp/opencode.tgz -C /tmp;", dockerfile)
+        self.assertNotIn("/tmp/opencode.tgz", dockerfile)
+        cleanup = "rm -rf /tmp/opencode-linux-x64.tar.gz /tmp/opencode-extract /tmp/opencode /tmp/package;"
+        self.assertIn(cleanup, dockerfile)
+        self.assertLess(dockerfile.index(cleanup), dockerfile.index("opencode --version;"))
+
     def test_scripts_are_valid_bash(self):
         for script in (self.ctl, self.mount, self.repo_root / "deploy" / "opencode" / "sync-opencode.sh"):
             result = subprocess.run(["bash", "-n", str(script)], check=False, capture_output=True, text=True)

@@ -41,16 +41,20 @@ RUN set -eux; \
         "pypdf==6.1.3" \
         "python-docx==1.1.2"; \
     curl -fsSL "https://opencode.ai/files/bin/${OPENCODE_VERSION}/opencode-linux-x64.tar.gz" \
-        -o /tmp/opencode.tgz; \
-    echo "${OPENCODE_SHA256}  /tmp/opencode.tgz" | sha256sum -c -; \
-    tar -xzf /tmp/opencode.tgz -C /tmp; \
-    if [ -f /tmp/package/bin/opencode ]; then \
-      install -m 0755 /tmp/package/bin/opencode /usr/local/bin/opencode; \
+        -o /tmp/opencode-linux-x64.tar.gz; \
+    echo "${OPENCODE_SHA256}  /tmp/opencode-linux-x64.tar.gz" | sha256sum -c -; \
+    mkdir -p /tmp/opencode-extract; \
+    tar -xzf /tmp/opencode-linux-x64.tar.gz -C /tmp/opencode-extract; \
+    if [ -f /tmp/opencode-extract/package/bin/opencode ]; then \
+      install -m 0755 /tmp/opencode-extract/package/bin/opencode /usr/local/bin/opencode; \
+    elif [ -f /tmp/opencode-extract/opencode ]; then \
+      install -m 0755 /tmp/opencode-extract/opencode /usr/local/bin/opencode; \
     else \
-      install -m 0755 "$(find /tmp -type f -name opencode | head -n 1)" /usr/local/bin/opencode; \
+      install -m 0755 "$(find /tmp/opencode-extract -type f -name opencode | head -n 1)" /usr/local/bin/opencode; \
     fi; \
+    rm -rf /tmp/opencode-linux-x64.tar.gz /tmp/opencode-extract /tmp/opencode /tmp/package; \
     opencode --version; \
-    rm -rf /tmp/opencode.tgz /tmp/package /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/*
 
 RUN set -eux; \
     groupadd --gid "${OPENCODE_GID}" opencode; \
