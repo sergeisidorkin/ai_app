@@ -12,6 +12,7 @@ CONTAINER_PORT=4096
 DRY_RUN="${OPENCODE_CTL_DRY_RUN:-0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FILES_PY="$SCRIPT_DIR/write-user-files.py"
+DRAFT_PY="$SCRIPT_DIR/read-draft.py"
 
 log() { printf '%s\n' "$*" >&2; }
 fail() { log "$*"; exit 1; }
@@ -25,6 +26,8 @@ usage:
   opencode-ctl.sh status <user_id>
   opencode-ctl.sh sync-mounts <user_id>
   opencode-ctl.sh reap-idle [max_idle_sec]
+  opencode-ctl.sh list-drafts <user_id>
+  opencode-ctl.sh read-draft <user_id> <name>
 EOF
   exit 2
 }
@@ -46,6 +49,13 @@ valid_slot() {
 
 valid_idle() {
   [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || fail "max_idle_sec must be a positive integer"
+}
+
+valid_draft_name() {
+  local name="${1:-}"
+  [[ -n "$name" ]] || fail "draft name is required"
+  [[ "$name" != *"/"* && "$name" != *"\\"* && "$name" != *$'\n'* ]] || fail "draft name is invalid"
+  [[ "$name" != "." && "$name" != ".." ]] || fail "draft name is invalid"
 }
 
 user_dir() {
@@ -438,6 +448,54 @@ raise SystemExit(0 if isinstance(data, dict) and data else 1)
 PY
 }
 
+cmd_list_drafts() {
+  [[ $# -eq 1 ]] || usage
+  valid_user_id "$1"
+  require_root_unless_dry
+  local drafts
+  drafts="$(user_dir "$1")/drafts"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    printf '[]\n'
+    return 0
+  fi
+  python3 - "$drafts" <<'PY'
+import json, os, stat, sys
+root = sys.argv[1]
+names = []
+try:
+    info = os.lstat(root)
+except FileNotFoundError:
+    info = None
+if info is not None and stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode):
+    for name in sorted(os.listdir(root)):
+        if name in {".", ".."} or "/" in name:
+            continue
+        path = os.path.join(root, name)
+        try:
+            item = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(item.st_mode):
+            names.append(name)
+print(json.dumps(names, ensure_ascii=False))
+PY
+}
+
+cmd_read_draft() {
+  [[ $# -eq 2 ]] || usage
+  valid_user_id "$1"
+  valid_draft_name "$2"
+  require_root_unless_dry
+  local drafts
+  drafts="$(user_dir "$1")/drafts"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    printf 'READ_DRAFT=%s\n' "$drafts/$2"
+    return 0
+  fi
+  [[ -f "$DRAFT_PY" ]] || fail "read-draft.py is missing"
+  python3 "$DRAFT_PY" "$drafts" "$2"
+}
+
 cmd_reap_idle() {
   local max_idle="${1:-2700}"
   [[ $# -le 1 ]] || usage
@@ -478,5 +536,7 @@ case "$command_name" in
   status) cmd_status "$@" ;;
   sync-mounts) cmd_sync_mounts "$@" ;;
   reap-idle) cmd_reap_idle "$@" ;;
+  list-drafts) cmd_list_drafts "$@" ;;
+  read-draft) cmd_read_draft "$@" ;;
   *) usage ;;
 esac

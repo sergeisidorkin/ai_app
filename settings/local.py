@@ -6,6 +6,17 @@ READ_DOTENV = True  # читаем .env локально
 OPENAI_FILTER_MODELS = False
 OPENAI_ALLOWED_PREFIXES = ("gpt-4", "gpt-4o", "o4")
 
+AI_CONSOLE_CTL_SUDO = False
+AI_CONSOLE_CTL_SCRIPT = str(BASE_DIR / "deploy" / "opencode" / "opencode-ctl.sh")
+AI_CONSOLE_ALLOW_DERIVED_FERNET = True
+AI_CONSOLE_COOKIE_SECURE = False
+AI_CONSOLE_COOKIE_DOMAIN = ""
+AI_CONSOLE_AUTO_PROVISION_STAFF = True
+if not (AI_CONSOLE_PUBLIC_URL or "").strip() or AI_CONSOLE_PUBLIC_URL == "https://ai.imcmontanai.ru":
+    AI_CONSOLE_PUBLIC_URL = "http://127.0.0.1:8000"
+if not (AI_CONSOLE_APP_URL or "").strip() or AI_CONSOLE_APP_URL == "https://imcmontanai.ru":
+    AI_CONSOLE_APP_URL = "http://127.0.0.1:8000"
+
 if not (DSH_BASE_URL or "").strip():
     DSH_BASE_URL = "http://127.0.0.1:3080"
 if not (DSH_LAUNCH_URL_FILE or "").strip():

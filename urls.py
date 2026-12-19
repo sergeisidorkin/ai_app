@@ -8,6 +8,13 @@ from django.templatetags.static import static as static_url
 
 from django.contrib.auth.views import LogoutView
 from core.views import home_entry, RememberMeLoginView, dsh_open
+from core.ai_console.views import (
+    ai_console_auth_check,
+    ai_console_entry,
+    ai_console_handoff,
+    ai_console_upload_draft,
+    ai_console_wake,
+)
 from core.row_order import row_order_save
 from users_app.views import register_view, verify_view, resend_code_view
 
@@ -20,6 +27,12 @@ urlpatterns = [
     path("taskpane.html", TemplateView.as_view(template_name="taskpane.html"), name="taskpane"),
     path("", home_entry, name="home"),
     path("dsh/", dsh_open, name="dsh_open"),
+    path("ai-console/", ai_console_entry, name="ai_console_entry"),
+    path("ai-console/wake/", ai_console_wake, name="ai_console_wake"),
+    path("ai-console/drafts/upload/", ai_console_upload_draft, name="ai_console_upload_draft"),
+    path("_internal/ai-console/auth/", ai_console_auth_check, name="ai_console_auth_check"),
+    path("_auth/handoff", ai_console_handoff, name="ai_console_handoff"),
+    path("_auth/handoff/", ai_console_handoff),
     path("core/row-order/<slug:key>/", row_order_save, name="row_order_save"),
 #   path("", TemplateView.as_view(template_name="index.html"), name="home"),
     path("policy/",    include("policy_app.urls")),

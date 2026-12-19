@@ -33,12 +33,14 @@ FILES=(
   sync-opencode.sh
   opencode-ctl.sh
   write-user-files.py
+  read-draft.py
   mount-project-ro.sh
   opencode.json.template
   opencode.env.example
   ai-app-opencode-ctl.sudoers
   opencode-idle-reaper.service
   opencode-idle-reaper.timer
+  nginx-ai.example.conf
 )
 
 desired="$(
@@ -79,6 +81,7 @@ chmod 0755 \
   "$OPENCODE_ROOT/sync-opencode.sh" \
   "$OPENCODE_ROOT/opencode-ctl.sh" \
   "$OPENCODE_ROOT/write-user-files.py" \
+  "$OPENCODE_ROOT/read-draft.py" \
   "$OPENCODE_ROOT/mount-project-ro.sh" 2>/dev/null || true
 chown root:root "$OPENCODE_ROOT/opencode-ctl.sh" "$OPENCODE_ROOT/mount-project-ro.sh" 2>/dev/null || true
 

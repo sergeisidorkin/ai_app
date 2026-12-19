@@ -256,6 +256,10 @@ ENFORCE_LOGIN_EXEMPT = (
     "/o/userinfo/",
     "/o/logout/",
     "/o/.well-known/",
+    # nginx auth_request and the one-time ticket land here without a Django session.
+    "/_internal/ai-console/auth/",
+    "/_auth/handoff",
+    "/_auth/handoff/",
 )
 
 CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[
@@ -489,6 +493,25 @@ LITELLM_DEFAULT_MODELS = tuple(
     for model in env.list("LITELLM_DEFAULT_MODELS", default=[])
     if str(model).strip()
 )
+
+# === Personal OpenCode console ===
+AI_CONSOLE_ENABLED = env.bool("AI_CONSOLE_ENABLED", default=True)
+AI_CONSOLE_PUBLIC_URL = env("AI_CONSOLE_PUBLIC_URL", default="https://ai.imcmontanai.ru")
+AI_CONSOLE_APP_URL = env("AI_CONSOLE_APP_URL", default="https://imcmontanai.ru")
+AI_CONSOLE_FERNET_KEY = env("AI_CONSOLE_FERNET_KEY", default="")
+AI_CONSOLE_ALLOW_DERIVED_FERNET = env.bool("AI_CONSOLE_ALLOW_DERIVED_FERNET", default=False)
+AI_CONSOLE_CTL_SCRIPT = env("AI_CONSOLE_CTL_SCRIPT", default="/opt/opencode/opencode-ctl.sh")
+AI_CONSOLE_CTL_SUDO = env.bool("AI_CONSOLE_CTL_SUDO", default=True)
+AI_CONSOLE_CTL_TIMEOUT = env.float("AI_CONSOLE_CTL_TIMEOUT", default=30.0)
+AI_CONSOLE_MENU_MODE = env("AI_CONSOLE_MENU_MODE", default="replace_dsh_label")
+AI_CONSOLE_COOKIE_NAME = env("AI_CONSOLE_COOKIE_NAME", default="ai_console_session")
+AI_CONSOLE_COOKIE_DOMAIN = env("AI_CONSOLE_COOKIE_DOMAIN", default="ai.imcmontanai.ru")
+AI_CONSOLE_COOKIE_SECURE = env.bool("AI_CONSOLE_COOKIE_SECURE", default=True)
+AI_CONSOLE_HANDOFF_MAX_AGE = env.int("AI_CONSOLE_HANDOFF_MAX_AGE", default=30)
+AI_CONSOLE_INTERNAL_HEADER = env("AI_CONSOLE_INTERNAL_HEADER", default="X-Ai-Console-Internal")
+AI_CONSOLE_INTERNAL_HEADER_VALUE = env("AI_CONSOLE_INTERNAL_HEADER_VALUE", default="1")
+AI_CONSOLE_AUTO_PROVISION_STAFF = env.bool("AI_CONSOLE_AUTO_PROVISION_STAFF", default=False)
+AI_CONSOLE_DRAFTS_NEXTCLOUD_ROOT = env("AI_CONSOLE_DRAFTS_NEXTCLOUD_ROOT", default="99_AI_Черновики")
 
 # === DeepSeek Harness admin console ===
 DSH_BASE_URL = env("DSH_BASE_URL", default="")
