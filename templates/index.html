@@ -166,13 +166,41 @@
             <span class="link-text">Логи</span>
           </a>
         </li>
-        {% if can_access_dsh and dsh_enabled %}
+        {% if show_ai_console_link %}
         <li class="nav-item">
-          <a class="nav-link d-flex align-items-center" href="{{ dsh_open_url }}" target="_blank" rel="noopener noreferrer">
+          <a class="nav-link d-flex align-items-center" href="{{ ai_console_open_url }}" target="_blank" rel="noopener noreferrer">
             <i class="bi bi-robot me-2"></i>
-            <span class="link-text">Консоль ИИ</span>
+            <span class="link-text">{{ ai_console_menu_label }}</span>
           </a>
         </li>
+        {% endif %}
+        {% if show_dsh_link %}
+        <li class="nav-item">
+          <a class="nav-link d-flex align-items-center" href="{{ dsh_open_url }}" target="_blank" rel="noopener noreferrer">
+            <i class="bi bi-hdd-network me-2"></i>
+            <span class="link-text">{{ dsh_menu_label }}</span>
+          </a>
+        </li>
+        {% endif %}
+        {% endif %}
+        {% if is_expert or is_department_head %}
+        {% if show_ai_console_nav %}
+        {% if show_ai_console_link %}
+        <li class="nav-item">
+          <a class="nav-link d-flex align-items-center" href="{{ ai_console_open_url }}" target="_blank" rel="noopener noreferrer">
+            <i class="bi bi-robot me-2"></i>
+            <span class="link-text">{{ ai_console_menu_label }}</span>
+          </a>
+        </li>
+        {% endif %}
+        {% if show_dsh_link %}
+        <li class="nav-item">
+          <a class="nav-link d-flex align-items-center" href="{{ dsh_open_url }}" target="_blank" rel="noopener noreferrer">
+            <i class="bi bi-hdd-network me-2"></i>
+            <span class="link-text">{{ dsh_menu_label }}</span>
+          </a>
+        </li>
+        {% endif %}
         {% endif %}
         {% endif %}
         {% if not is_expert %}

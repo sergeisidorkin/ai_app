@@ -5,6 +5,8 @@ from django.contrib.auth.views import LoginView
 from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import render, redirect
 
+from core.ai_console.access import user_can_open_ai_console
+from core.ai_console.menu import build_ai_console_menu
 from core.dsh import build_dsh_overview
 from group_app.models import GroupMember
 from core.section_labels import APP_SECTION_LABELS
@@ -83,6 +85,7 @@ def home_entry(request):
         "can_access_checklist_sort": can_access_checklist_sort,
         "can_access_connections": can_access_connections,
         "can_access_dsh": is_contract_admin,
+        "can_access_ai_console": user_can_open_ai_console(request.user),
         "smtp_only_connections": smtp_only_connections,
         "ler_date_filter": date.today().isoformat(),
         "bei_date_filter": date.today().isoformat(),
@@ -94,6 +97,7 @@ def home_entry(request):
     context.update(build_learning_overview(request.user))
     context.update(build_nextcloud_overview(request.user))
     context.update(build_dsh_overview(request))
+    context.update(build_ai_console_menu(request.user, context))
     return render(request, "index.html", context)
 
 

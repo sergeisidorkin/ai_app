@@ -717,21 +717,35 @@ class SidebarDshLinkTests(TestCase):
         Employee.objects.create(user=user, role=ADMIN_GROUP)
         return user
 
-    @override_settings(DSH_BASE_URL="http://127.0.0.1:3080", DSH_LAUNCH_URL_FILE="")
+    @override_settings(
+        DSH_BASE_URL="http://127.0.0.1:3080",
+        DSH_LAUNCH_URL_FILE="",
+        AI_CONSOLE_AUTO_PROVISION_STAFF=False,
+    )
     def test_home_sidebar_contains_dsh_link_after_logs(self):
+        from core.models import PersonalAiConsole
+
+        admin = self._admin("dsh-admin@example.com")
+        PersonalAiConsole.objects.create(user=admin, slot=1, enabled=True)
         client = Client()
-        client.force_login(self._admin("dsh-admin@example.com"))
+        client.force_login(admin)
 
         response = client.get("/")
 
         self.assertEqual(response.status_code, 200)
         content = response.content.decode("utf-8")
-        self.assertIn('href="/dsh/"', content)
-        self.assertIn("bi-robot", content)
+        self.assertIn('href="/ai-console/"', content)
         self.assertIn("Консоль ИИ", content)
+        self.assertIn('href="/dsh/"', content)
+        self.assertIn("Служебный DSH", content)
         self.assertLess(content.find("Логи"), content.find("Консоль ИИ"))
+        self.assertLess(content.find("Консоль ИИ"), content.find("Служебный DSH"))
 
-    @override_settings(DSH_BASE_URL="", DSH_LAUNCH_URL_FILE="")
+    @override_settings(
+        DSH_BASE_URL="",
+        DSH_LAUNCH_URL_FILE="",
+        AI_CONSOLE_AUTO_PROVISION_STAFF=False,
+    )
     def test_home_sidebar_hides_dsh_link_when_url_is_empty(self):
         client = Client()
         client.force_login(self._admin("dsh-hidden@example.com"))
@@ -739,9 +753,14 @@ class SidebarDshLinkTests(TestCase):
         response = client.get("/")
 
         self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, "Консоль ИИ")
+        self.assertNotContains(response, "Служебный DSH")
+        self.assertNotContains(response, 'href="/dsh/"')
 
-    @override_settings(DSH_BASE_URL="http://127.0.0.1:3080", DSH_LAUNCH_URL_FILE="")
+    @override_settings(
+        DSH_BASE_URL="http://127.0.0.1:3080",
+        DSH_LAUNCH_URL_FILE="",
+        AI_CONSOLE_AUTO_PROVISION_STAFF=False,
+    )
     def test_home_sidebar_hides_dsh_link_for_expert(self):
         user = self._staff("dsh-expert@example.com")
         Group.objects.get_or_create(name=EXPERT_GROUP)
@@ -754,6 +773,8 @@ class SidebarDshLinkTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Консоль ИИ")
+        self.assertNotContains(response, "Служебный DSH")
+        self.assertNotContains(response, 'href="/dsh/"')
 
     def test_build_dsh_overview_strips_trailing_slash(self):
         with override_settings(DSH_BASE_URL="http://127.0.0.1:3080/", DSH_LAUNCH_URL_FILE=""):

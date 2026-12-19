@@ -282,6 +282,10 @@ jobs:
                 /etc/systemd/system/opencode-idle-reaper.timer
               sudo systemctl daemon-reload
               sudo systemctl enable --now opencode-idle-reaper.timer
+              if [ -f "$OPENCODE_ROOT/nginx-ai.example.conf" ]; then
+                echo "OpenCode nginx example is at $OPENCODE_ROOT/nginx-ai.example.conf"
+                echo "Host nginx site ai.imcmontanai.ru is a one-time manual install; Deploy does not reload nginx"
+              fi
             else
               echo "repo deploy/opencode is missing — skip"
             fi

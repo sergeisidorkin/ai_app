@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -40,3 +41,47 @@ class CloudStorageSettings(models.Model):
 
     def __str__(self):
         return self.get_primary_storage_display()
+
+
+class PersonalAiConsole(models.Model):
+    """One on-demand OpenCode console per staff user."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="personal_ai_console",
+        verbose_name="Пользователь",
+    )
+    slot = models.PositiveSmallIntegerField("Слот порта", unique=True)
+    enabled = models.BooleanField("Доступ включён", default=False)
+    monthly_budget_usd = models.DecimalField(
+        "Месячный бюджет, USD",
+        max_digits=8,
+        decimal_places=2,
+        default=25,
+    )
+    opencode_password_encrypted = models.TextField("Пароль OpenCode", blank=True, default="")
+    litellm_virtual_key_encrypted = models.TextField("Виртуальный ключ LiteLLM", blank=True, default="")
+    litellm_key_alias = models.CharField("Алиас ключа LiteLLM", max_length=255, blank=True, default="")
+    last_active = models.DateTimeField("Последняя активность", null=True, blank=True)
+    handoff_nonce = models.CharField("Одноразовый вход", max_length=64, blank=True, default="")
+    handoff_expires_at = models.DateTimeField("Срок одноразового входа", null=True, blank=True)
+    created_at = models.DateTimeField("Создано", auto_now_add=True)
+    updated_at = models.DateTimeField("Обновлено", auto_now=True)
+
+    class Meta:
+        verbose_name = "Персональная консоль ИИ"
+        verbose_name_plural = "Персональные консоли ИИ"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(slot__gte=0) & models.Q(slot__lte=99),
+                name="personal_ai_console_slot_range",
+            )
+        ]
+
+    def __str__(self):
+        return f"PersonalAiConsole:{self.user_id}:slot-{self.slot}"
+
+    @property
+    def host_port(self) -> int:
+        return 4100 + int(self.slot)

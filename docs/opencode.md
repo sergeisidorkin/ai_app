@@ -3,8 +3,8 @@
 Phase 1 host stack for isolated `opencode-u-<user_id>` containers.
 `/opt/dsh` stays the shared report-check backend and is not modified.
 
-The personal console UI, nginx `auth_request`, and `PersonalAiConsole`
-belong to later pull requests.
+The personal console UI and nginx `auth_request` are documented in
+`docs/ai-console.md`.
 
 ## Layout
 
@@ -36,7 +36,7 @@ After merge to `main`, `.github/workflows/deploy.yml`:
 - installs sudoers with `visudo -cf`
 - enables `opencode-idle-reaper.timer`
 
-No user container is started until a later console request calls
+No user container is started until a console request calls
 `opencode-ctl.sh ensure`.
 
 ## Remaining one-time checks

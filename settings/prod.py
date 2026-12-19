@@ -8,10 +8,14 @@ ALLOWED_HOSTS = env.list(
     "ALLOWED_HOSTS",
     default=["imcmontanai.ru", "www.imcmontanai.ru", "127.0.0.1", "localhost"],
 )
+if "ai.imcmontanai.ru" not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append("ai.imcmontanai.ru")
 CSRF_TRUSTED_ORIGINS = env.list(
     "CSRF_TRUSTED_ORIGINS",
     default=["https://imcmontanai.ru", "https://www.imcmontanai.ru"],
 )
+if "https://ai.imcmontanai.ru" not in CSRF_TRUSTED_ORIGINS:
+    CSRF_TRUSTED_ORIGINS.append("https://ai.imcmontanai.ru")
 
 # Django за nginx должен понимать, что трафик HTTPS
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

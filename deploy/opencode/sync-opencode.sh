@@ -39,6 +39,7 @@ FILES=(
   ai-app-opencode-ctl.sudoers
   opencode-idle-reaper.service
   opencode-idle-reaper.timer
+  nginx-ai.example.conf
 )
 
 desired="$(
