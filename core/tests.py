@@ -2175,3 +2175,218 @@ class ModalBackdropGuardTests(SimpleTestCase):
                 if re.search(r"querySelectorAll\(['\"]\.modal-backdrop['\"]\)\.forEach", text) and "ModalBackdropGuard" not in text:
                     offenders.append(str(path.relative_to(self.root)))
         self.assertEqual(offenders, [])
+
+
+class _LiteLLMFakeResponse:
+    def __init__(self, status_code=200, payload=None, text=""):
+        self.status_code = status_code
+        self._payload = payload
+        self.content = b"{}" if payload is not None else (text.encode() if text else b"")
+        self._text = text
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError("not json")
+        return self._payload
+
+
+class LiteLLMClientTests(SimpleTestCase):
+    def _client(self, http):
+        from core.litellm_client import LiteLLMClient
+
+        return LiteLLMClient(
+            base_url="http://127.0.0.1:4000",
+            master_key="sk-master-test",
+            timeout=5,
+            http=http,
+        )
+
+    def test_generate_key_posts_plan_defaults(self):
+        captured = {}
+
+        class Http:
+            def request(self, method, url, **kwargs):
+                captured["method"] = method
+                captured["url"] = url
+                captured["json"] = kwargs.get("json")
+                captured["headers"] = kwargs.get("headers")
+                return _LiteLLMFakeResponse(payload={"key": "sk-virtual-1", "user_id": "ai_app_u_7"})
+
+        body = self._client(Http()).generate_key(
+            user_id="ai_app_u_7",
+            key_alias="u-7-alice",
+            models=["Qwen/Qwen3.5-27B"],
+        )
+
+        self.assertEqual(body["key"], "sk-virtual-1")
+        self.assertEqual(captured["method"], "POST")
+        self.assertEqual(captured["url"], "http://127.0.0.1:4000/key/generate")
+        self.assertEqual(captured["headers"]["Authorization"], "Bearer sk-master-test")
+        self.assertEqual(captured["json"]["user_id"], "ai_app_u_7")
+        self.assertEqual(captured["json"]["key_alias"], "u-7-alice")
+        self.assertEqual(captured["json"]["max_budget"], 25.0)
+        self.assertEqual(captured["json"]["budget_duration"], "30d")
+        self.assertEqual(captured["json"]["rpm_limit"], 30)
+        self.assertEqual(captured["json"]["models"], ["Qwen/Qwen3.5-27B"])
+
+    def test_generate_user_key_uses_stable_ids(self):
+        from core.litellm_client import litellm_key_alias, litellm_user_id
+
+        user = SimpleNamespace(pk=12, username="ivanov@example.com")
+        self.assertEqual(litellm_user_id(user), "ai_app_u_12")
+        self.assertEqual(litellm_key_alias(user), "u-12-ivanov-example.com")
+
+        captured = {}
+
+        class Http:
+            def request(self, method, url, **kwargs):
+                captured["json"] = kwargs.get("json")
+                return _LiteLLMFakeResponse(payload={"key": "sk-virtual-2"})
+
+        self._client(Http()).generate_user_key(user)
+        self.assertEqual(captured["json"]["user_id"], "ai_app_u_12")
+        self.assertEqual(captured["json"]["key_alias"], "u-12-ivanov-example.com")
+
+    def test_block_and_info_call_management_routes(self):
+        calls = []
+
+        class Http:
+            def request(self, method, url, **kwargs):
+                calls.append((method, url, kwargs.get("json"), kwargs.get("params")))
+                if url.endswith("/key/block"):
+                    return _LiteLLMFakeResponse(payload={"blocked": True})
+                return _LiteLLMFakeResponse(payload={"info": {"spend": 1.25, "max_budget": 25}})
+
+        client = self._client(Http())
+        blocked = client.block_key("sk-virtual-1")
+        info = client.key_info("sk-virtual-1")
+
+        self.assertTrue(blocked["blocked"])
+        self.assertEqual(info["info"]["spend"], 1.25)
+        self.assertEqual(calls[0][0], "POST")
+        self.assertEqual(calls[0][1], "http://127.0.0.1:4000/key/block")
+        self.assertEqual(calls[0][2], {"key": "sk-virtual-1"})
+        self.assertEqual(calls[1][0], "GET")
+        self.assertEqual(calls[1][1], "http://127.0.0.1:4000/key/info")
+        self.assertEqual(calls[1][3], {"key": "sk-virtual-1"})
+
+    def test_http_error_does_not_leak_master_key(self):
+        from core.litellm_client import LiteLLMError
+
+        class Http:
+            def request(self, method, url, **kwargs):
+                return _LiteLLMFakeResponse(
+                    status_code=401,
+                    payload={"error": {"message": "bad key sk-master-test"}},
+                )
+
+        with self.assertRaises(LiteLLMError) as raised:
+            self._client(Http()).generate_key(user_id="ai_app_u_1")
+        message = str(raised.exception)
+        self.assertIn("HTTP 401", message)
+        self.assertNotIn("sk-master-test", message)
+        self.assertIn("[redacted]", message)
+
+    def test_connection_error_and_missing_settings(self):
+        from core.litellm_client import LiteLLMClient, LiteLLMError
+        import requests
+
+        class Http:
+            def request(self, method, url, **kwargs):
+                raise requests.ConnectionError("boom")
+
+        with self.assertRaises(LiteLLMError) as raised:
+            self._client(Http()).key_info("sk-virtual-1")
+        self.assertIn("недоступен", str(raised.exception))
+
+        with self.assertRaises(LiteLLMError):
+            LiteLLMClient(base_url="", master_key="sk-master-test", http=Http()).block_key("x")
+        with self.assertRaises(LiteLLMError):
+            LiteLLMClient(base_url="http://127.0.0.1:4000", master_key="", http=Http()).block_key("x")
+
+    def test_generate_requires_returned_key(self):
+        from core.litellm_client import LiteLLMError
+
+        class Http:
+            def request(self, method, url, **kwargs):
+                return _LiteLLMFakeResponse(payload={"user_id": "ai_app_u_1"})
+
+        with self.assertRaises(LiteLLMError):
+            self._client(Http()).generate_key(user_id="ai_app_u_1")
+
+
+class LiteLLMDeployFilesTests(SimpleTestCase):
+    root = Path(__file__).resolve().parent.parent
+
+    def test_compose_is_loopback_only_and_config_has_no_secrets(self):
+        compose = (self.root / "deploy" / "litellm" / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("127.0.0.1:${LITELLM_PORT:-4000}:4000", compose)
+        self.assertNotIn("0.0.0.0", compose)
+        config = (self.root / "deploy" / "litellm" / "litellm-config.yaml").read_text(encoding="utf-8")
+        self.assertIn("os.environ/LITELLM_MASTER_KEY", config)
+        self.assertIn("Qwen/Qwen3.5-27B", config)
+        self.assertIn("qwen3.8-27b-local", config)
+        self.assertNotRegex(config, r"sk-[A-Za-z0-9]{8,}")
+
+    def test_sync_script_copies_catalog_and_keeps_live_env(self):
+        script = self.root / "deploy" / "litellm" / "sync-litellm.sh"
+        with tempfile.TemporaryDirectory() as raw:
+            dest = Path(raw) / "opt-litellm"
+            dest.mkdir()
+            live_env = dest / "litellm.env"
+            live_env.write_text("LITELLM_MASTER_KEY=keep-me\n", encoding="utf-8")
+            first = subprocess.run(
+                ["bash", str(script), str(self.root), str(dest)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertIn("LITELLM_CHANGED=1", first.stdout)
+            self.assertTrue((dest / "litellm-config.yaml").is_file())
+            self.assertEqual(live_env.read_text(encoding="utf-8"), "LITELLM_MASTER_KEY=keep-me\n")
+            second = subprocess.run(
+                ["bash", str(script), str(self.root), str(dest)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertIn("LITELLM_CHANGED=0", second.stdout)
+            self.assertEqual(live_env.read_text(encoding="utf-8"), "LITELLM_MASTER_KEY=keep-me\n")
+
+
+class LiteLLMProductionSettingsTests(SimpleTestCase):
+    def test_prod_defaults_litellm_to_loopback(self):
+        script = """
+import json
+from settings import prod
+print(json.dumps({
+    "base_url": prod.LITELLM_BASE_URL,
+    "budget": prod.LITELLM_DEFAULT_MAX_BUDGET,
+    "rpm": prod.LITELLM_DEFAULT_RPM_LIMIT,
+}))
+"""
+        environment = os.environ.copy()
+        environment.pop("LITELLM_BASE_URL", None)
+        environment.update(
+            {
+                "DATABASE_URL": "sqlite:////tmp/ai-app-litellm-settings.sqlite3",
+                "DEBUG": "0",
+                "DJANGO_ENV": "production",
+                "ENV_FILE": "",
+                "POLICY_CACHE_URL": "",
+                "READ_DOTENV": "0",
+                "SECRET_KEY": "production-settings-test",
+            }
+        )
+        completed = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=os.path.dirname(os.path.dirname(__file__)),
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        snapshot = json.loads(completed.stdout)
+        self.assertEqual(snapshot["base_url"], "http://127.0.0.1:4000")
+        self.assertEqual(snapshot["budget"], 25.0)
+        self.assertEqual(snapshot["rpm"], 30)

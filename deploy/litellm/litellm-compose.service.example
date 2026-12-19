@@ -1,0 +1,21 @@
+# Copy to /etc/systemd/system/litellm-compose.service.
+# Enable only after /opt/litellm/litellm.env exists.
+
+[Unit]
+Description=LiteLLM Proxy Docker Compose Stack
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/litellm
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/opt/litellm/litellm-up.sh
+ExecStop=/usr/bin/docker compose --env-file /opt/litellm/litellm.env stop
+ExecReload=/opt/litellm/litellm-up.sh
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+# Optional override: attach LiteLLM to the existing DSH SGLang network.
+# Use only when `docker network inspect dsh-sglang` succeeds.
+# Do not create that network from this stack; DSH owns it.
+
+services:
+  litellm:
+    networks:
+      - litellm_internal
+      - litellm_egress
+      - opencode_llm
+      - sglang
+
+networks:
+  sglang:
+    name: dsh-sglang
+    external: true
