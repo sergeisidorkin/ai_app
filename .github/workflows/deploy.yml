@@ -244,6 +244,28 @@ jobs:
             if ! sudo docker network inspect opencode-llm >/dev/null 2>&1; then
               sudo docker network create --internal opencode-llm
             fi
+            if sudo docker network inspect opencode-publish >/dev/null 2>&1; then
+              publish_internal="$(sudo docker network inspect -f '{{.Internal}}' opencode-publish)"
+              if [ "$publish_internal" = "true" ]; then
+                echo "opencode-publish must not be internal" >&2
+                exit 1
+              fi
+              publish_bridge="$(sudo docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' opencode-publish)"
+              if [ "$publish_bridge" != "br-opencode-pub" ]; then
+                echo "opencode-publish must use bridge br-opencode-pub" >&2
+                exit 1
+              fi
+            else
+              # Non-internal so Docker can publish 127.0.0.1:4100-4199.
+              # Outbound isolation is the host firewall, not missing masquerade.
+              sudo docker network create \
+                --driver bridge \
+                --subnet 172.30.240.0/24 \
+                --opt com.docker.network.bridge.name=br-opencode-pub \
+                --opt com.docker.network.bridge.enable_ip_masquerade=false \
+                --opt com.docker.network.bridge.enable_icc=false \
+                opencode-publish
+            fi
             if ! command -v mount.davfs >/dev/null 2>&1; then
               sudo DEBIAN_FRONTEND=noninteractive apt-get update -y || echo "davfs2 package list was not updated"
               sudo DEBIAN_FRONTEND=noninteractive apt-get install -y davfs2 || echo "davfs2 was not installed"
@@ -280,7 +302,15 @@ jobs:
               sudo install -m 0644 \
                 "$REPO_DIR/deploy/opencode/opencode-idle-reaper.timer" \
                 /etc/systemd/system/opencode-idle-reaper.timer
+              sudo install -m 0755 \
+                "$REPO_DIR/deploy/opencode/opencode-publish-firewall.sh" \
+                "$OPENCODE_ROOT/opencode-publish-firewall.sh"
+              sudo install -m 0644 \
+                "$REPO_DIR/deploy/opencode/opencode-publish-firewall.service" \
+                /etc/systemd/system/opencode-publish-firewall.service
               sudo systemctl daemon-reload
+              sudo systemctl enable opencode-publish-firewall.service
+              sudo systemctl restart opencode-publish-firewall.service
               sudo systemctl enable --now opencode-idle-reaper.timer
               if [ -f "$OPENCODE_ROOT/nginx-ai.example.conf" ]; then
                 echo "OpenCode nginx example is at $OPENCODE_ROOT/nginx-ai.example.conf"

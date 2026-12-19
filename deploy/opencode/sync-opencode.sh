@@ -40,6 +40,8 @@ FILES=(
   ai-app-opencode-ctl.sudoers
   opencode-idle-reaper.service
   opencode-idle-reaper.timer
+  opencode-publish-firewall.sh
+  opencode-publish-firewall.service
   nginx-ai.example.conf
 )
 
@@ -82,8 +84,9 @@ chmod 0755 \
   "$OPENCODE_ROOT/opencode-ctl.sh" \
   "$OPENCODE_ROOT/write-user-files.py" \
   "$OPENCODE_ROOT/read-draft.py" \
-  "$OPENCODE_ROOT/mount-project-ro.sh" 2>/dev/null || true
-chown root:root "$OPENCODE_ROOT/opencode-ctl.sh" "$OPENCODE_ROOT/mount-project-ro.sh" 2>/dev/null || true
+  "$OPENCODE_ROOT/mount-project-ro.sh" \
+  "$OPENCODE_ROOT/opencode-publish-firewall.sh" 2>/dev/null || true
+chown root:root "$OPENCODE_ROOT/opencode-ctl.sh" "$OPENCODE_ROOT/mount-project-ro.sh" "$OPENCODE_ROOT/opencode-publish-firewall.sh" 2>/dev/null || true
 
 if [[ -d "$SRC/skills" ]]; then
   mkdir -p "$OPENCODE_ROOT/skills"

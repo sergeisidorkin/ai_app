@@ -13,6 +13,7 @@ The personal console UI and nginx `auth_request` are documented in
   Dockerfile
   sync-opencode.sh
   opencode-ctl.sh
+  opencode-publish-firewall.sh
   write-user-files.py
   read-draft.py
   mount-project-ro.sh
@@ -22,8 +23,15 @@ The personal console UI and nginx `auth_request` are documented in
   users/u-<user_id>/
 ```
 
-Containers join the internal Docker network `opencode-llm` and publish
-only `127.0.0.1:4100-4199`. Models go through `http://litellm:4000/v1`.
+Containers join the internal Docker network `opencode-llm` for
+`http://litellm:4000/v1`, and the non-internal `opencode-publish`
+network so Docker can publish only `127.0.0.1:4100-4199`.
+Host firewall rules on bridge `br-opencode-pub` drop new connections
+from a console to the host, LAN, or internet, drop new forwarded
+connections into that bridge, and keep replies for published-port
+traffic. LiteLLM stays reachable on `opencode-llm`.
+Masquerade stays off as extra hardening, not as the isolation control.
+nginx and `wait_healthy` keep using that loopback port.
 
 ## What Deploy installs
 
@@ -31,6 +39,8 @@ After merge to `main`, `.github/workflows/deploy.yml`:
 
 - creates `/opt/opencode/{users,project-mounts-ro,skills}`
 - creates the internal `opencode-llm` network when it is missing
+- creates the non-internal `opencode-publish` network when it is missing
+- installs and enables `opencode-publish-firewall.service`
 - copies `deploy/opencode` with `sync-opencode.sh`
 - rebuilds `imc-opencode:2.6.4` when the checksum changes or the image is missing
 - records `.ai-app-opencode.sha256` only after that image build succeeds

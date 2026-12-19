@@ -1,0 +1,12 @@
+[Unit]
+Description=Filter outbound traffic from personal OpenCode publish network
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/opencode/opencode-publish-firewall.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

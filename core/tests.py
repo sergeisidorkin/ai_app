@@ -2525,7 +2525,12 @@ class OpenCodeCtlValidationTests(SimpleTestCase):
         self.assertLess(dockerfile.index(cleanup), dockerfile.index("opencode --version;"))
 
     def test_scripts_are_valid_bash(self):
-        for script in (self.ctl, self.mount, self.repo_root / "deploy" / "opencode" / "sync-opencode.sh"):
+        for script in (
+            self.ctl,
+            self.mount,
+            self.repo_root / "deploy" / "opencode" / "sync-opencode.sh",
+            self.repo_root / "deploy" / "opencode" / "opencode-publish-firewall.sh",
+        ):
             result = subprocess.run(["bash", "-n", str(script)], check=False, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
         helper = self.repo_root / "deploy" / "opencode" / "write-user-files.py"
@@ -2574,6 +2579,7 @@ class OpenCodeCtlValidationTests(SimpleTestCase):
         self.assertIn("CONTAINER=opencode-u-7", result.stdout)
         self.assertIn("HOST_PORT=4103", result.stdout)
         self.assertIn("NETWORK=opencode-llm", result.stdout)
+        self.assertIn("PUBLISH_NETWORK=opencode-publish", result.stdout)
         self.assertIn("BIND=12:/projects/demo etc", result.stdout)
         self.assertNotIn("container-secret", result.stdout)
         self.assertNotIn("sk-virtual-test", result.stdout)
@@ -2646,6 +2652,7 @@ class OpenCodeCtlValidationTests(SimpleTestCase):
             self.assertTrue((dest / "opencode-ctl.sh").is_file())
             self.assertTrue((dest / "write-user-files.py").is_file())
             self.assertTrue((dest / "read-draft.py").is_file())
+            self.assertTrue((dest / "opencode-publish-firewall.sh").is_file())
             stamp = dest / ".ai-app-opencode.sha256"
             self.assertFalse(stamp.exists())
             second = subprocess.run(

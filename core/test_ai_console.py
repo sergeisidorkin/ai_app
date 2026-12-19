@@ -272,6 +272,32 @@ class AiConsoleDeployFilesTests(SimpleTestCase):
         sync = (self.root / "deploy" / "opencode" / "sync-opencode.sh").read_text(encoding="utf-8")
         self.assertIn("nginx-ai.example.conf", sync)
 
+    def test_deploy_creates_publish_network_and_keeps_llm_internal(self):
+        workflow = (self.root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+        self.assertIn("docker network create --internal opencode-llm", workflow)
+        self.assertIn("opencode-publish", workflow)
+        self.assertIn("enable_ip_masquerade=false", workflow)
+        self.assertIn("enable_icc=false", workflow)
+        self.assertIn("com.docker.network.bridge.name=br-opencode-pub", workflow)
+        self.assertIn("opencode-publish-firewall.service", workflow)
+        self.assertNotIn("docker network create --internal opencode-publish", workflow)
+        self.assertNotIn("docker network rm opencode-llm", workflow)
+        ctl = (self.root / "deploy" / "opencode" / "opencode-ctl.sh").read_text(encoding="utf-8")
+        self.assertIn('PUBLISH_NETWORK="${OPENCODE_PUBLISH_NETWORK:-opencode-publish}"', ctl)
+        self.assertIn('--network "$PUBLISH_NETWORK"', ctl)
+        self.assertIn('docker network connect "$NETWORK_NAME" "$name"', ctl)
+        self.assertIn('-p "127.0.0.1:${port}:${CONTAINER_PORT}"', ctl)
+        self.assertIn('http://127.0.0.1:${port}/api/info', ctl)
+        self.assertIn("opencode-publish outbound firewall is missing", ctl)
+        self.assertNotIn('--network "$NETWORK_NAME"', ctl)
+        firewall = (self.root / "deploy" / "opencode" / "opencode-publish-firewall.sh").read_text(encoding="utf-8")
+        self.assertIn("OPENCODE-PUB-FWD", firewall)
+        self.assertIn("RELATED,ESTABLISHED", firewall)
+        self.assertIn("-j DROP", firewall)
+        self.assertNotIn("docker network rm opencode-llm", firewall)
+        sync = (self.root / "deploy" / "opencode" / "sync-opencode.sh").read_text(encoding="utf-8")
+        self.assertIn("opencode-publish-firewall.sh", sync)
+
     def test_ctl_lists_drafts_and_rejects_path_escape(self):
         ctl = self.root / "deploy" / "opencode" / "opencode-ctl.sh"
         env = {
