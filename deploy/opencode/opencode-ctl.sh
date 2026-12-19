@@ -7,6 +7,7 @@ ROOT_DIR="${OPENCODE_ROOT:-/opt/opencode}"
 IMAGE_NAME="${OPENCODE_IMAGE:-imc-opencode}"
 IMAGE_TAG="${OPENCODE_VERSION:-2.6.4}"
 NETWORK_NAME="${OPENCODE_NETWORK:-opencode-llm}"
+PUBLISH_NETWORK="${OPENCODE_PUBLISH_NETWORK:-opencode-publish}"
 PORT_BASE="${OPENCODE_PORT_BASE:-4100}"
 CONTAINER_PORT=4096
 DRY_RUN="${OPENCODE_CTL_DRY_RUN:-0}"
@@ -184,6 +185,21 @@ container_running() {
   docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null | grep -qx true
 }
 
+network_is_internal() {
+  docker network inspect -f '{{.Internal}}' "$1" 2>/dev/null
+}
+
+require_console_networks() {
+  docker network inspect "$NETWORK_NAME" >/dev/null 2>&1 \
+    || fail "docker network $NETWORK_NAME is missing"
+  docker network inspect "$PUBLISH_NETWORK" >/dev/null 2>&1 \
+    || fail "docker network $PUBLISH_NETWORK is missing"
+  [[ "$(network_is_internal "$NETWORK_NAME")" == "true" ]] \
+    || fail "docker network $NETWORK_NAME must stay internal"
+  [[ "$(network_is_internal "$PUBLISH_NETWORK")" == "false" ]] \
+    || fail "docker network $PUBLISH_NETWORK must not be internal"
+}
+
 wait_healthy() {
   local port="$1"
   local password="$2"
@@ -227,6 +243,7 @@ PY
     printf 'CONTAINER=%s\n' "$name"
     printf 'HOST_PORT=%s\n' "$port"
     printf 'NETWORK=%s\n' "$NETWORK_NAME"
+    printf 'PUBLISH_NETWORK=%s\n' "$PUBLISH_NETWORK"
     printf 'IMAGE=%s:%s\n' "$IMAGE_NAME" "$IMAGE_TAG"
     python3 - "$descriptor" <<'PY'
 import json, re, sys
@@ -240,16 +257,17 @@ PY
     return 0
   fi
 
-  docker network inspect "$NETWORK_NAME" >/dev/null 2>&1 \
-    || fail "docker network $NETWORK_NAME is missing"
+  require_console_networks
 
   if docker inspect "$name" >/dev/null 2>&1; then
     docker rm -f "$name" >/dev/null
   fi
 
+  # Create on the publish network so Docker can bind 127.0.0.1.
+  # opencode-llm stays internal, and that internal-only attach drops -p.
   docker run -d \
     --name "$name" \
-    --network "$NETWORK_NAME" \
+    --network "$PUBLISH_NETWORK" \
     --restart unless-stopped \
     --memory 2g \
     --memory-swap 2g \
@@ -274,6 +292,11 @@ PY
     "${mounts[@]}" \
     "${IMAGE_NAME}:${IMAGE_TAG}" \
     serve --hostname 0.0.0.0 --port "$CONTAINER_PORT" >/dev/null
+
+  docker network connect "$NETWORK_NAME" "$name" \
+    || fail "failed to attach $name to $NETWORK_NAME"
+  docker port "$name" "${CONTAINER_PORT}/tcp" | grep -qx "127.0.0.1:${port}" \
+    || fail "OpenCode port 127.0.0.1:${port} is not published"
 
   wait_healthy "$port" "$password"
 }

@@ -22,8 +22,12 @@ The personal console UI and nginx `auth_request` are documented in
   users/u-<user_id>/
 ```
 
-Containers join the internal Docker network `opencode-llm` and publish
-only `127.0.0.1:4100-4199`. Models go through `http://litellm:4000/v1`.
+Containers join the internal Docker network `opencode-llm` for
+`http://litellm:4000/v1`, and the non-internal `opencode-publish`
+network so Docker can publish only `127.0.0.1:4100-4199`.
+`opencode-publish` disables IP masquerade and inter-container traffic,
+so consoles still have no general internet egress. nginx and
+`wait_healthy` keep using that loopback port.
 
 ## What Deploy installs
 
@@ -31,6 +35,7 @@ After merge to `main`, `.github/workflows/deploy.yml`:
 
 - creates `/opt/opencode/{users,project-mounts-ro,skills}`
 - creates the internal `opencode-llm` network when it is missing
+- creates the non-internal `opencode-publish` network when it is missing
 - copies `deploy/opencode` with `sync-opencode.sh`
 - rebuilds `imc-opencode:2.6.4` when the checksum changes or the image is missing
 - records `.ai-app-opencode.sha256` only after that image build succeeds

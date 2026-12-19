@@ -2574,6 +2574,7 @@ class OpenCodeCtlValidationTests(SimpleTestCase):
         self.assertIn("CONTAINER=opencode-u-7", result.stdout)
         self.assertIn("HOST_PORT=4103", result.stdout)
         self.assertIn("NETWORK=opencode-llm", result.stdout)
+        self.assertIn("PUBLISH_NETWORK=opencode-publish", result.stdout)
         self.assertIn("BIND=12:/projects/demo etc", result.stdout)
         self.assertNotIn("container-secret", result.stdout)
         self.assertNotIn("sk-virtual-test", result.stdout)

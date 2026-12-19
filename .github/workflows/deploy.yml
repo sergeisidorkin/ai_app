@@ -244,6 +244,21 @@ jobs:
             if ! sudo docker network inspect opencode-llm >/dev/null 2>&1; then
               sudo docker network create --internal opencode-llm
             fi
+            if sudo docker network inspect opencode-publish >/dev/null 2>&1; then
+              publish_internal="$(sudo docker network inspect -f '{{.Internal}}' opencode-publish)"
+              if [ "$publish_internal" = "true" ]; then
+                echo "opencode-publish must not be internal" >&2
+                exit 1
+              fi
+            else
+              # Non-internal so Docker can publish 127.0.0.1:4100-4199.
+              # Masquerade stays off so consoles do not get internet egress.
+              sudo docker network create \
+                --driver bridge \
+                --opt com.docker.network.bridge.enable_ip_masquerade=false \
+                --opt com.docker.network.bridge.enable_icc=false \
+                opencode-publish
+            fi
             if ! command -v mount.davfs >/dev/null 2>&1; then
               sudo DEBIAN_FRONTEND=noninteractive apt-get update -y || echo "davfs2 package list was not updated"
               sudo DEBIAN_FRONTEND=noninteractive apt-get install -y davfs2 || echo "davfs2 was not installed"
