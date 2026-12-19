@@ -208,6 +208,33 @@ jobs:
             sudo systemctl daemon-reload
             echo "SGLang unit installed and not enabled; image and weights are not pulled"
 
+            echo "== LiteLLM gateway =="
+            # Loopback-only proxy for personal consoles. Secrets stay in
+            # /opt/litellm/litellm.env; this step never writes that file.
+            # /opt/dsh is not touched.
+            LITELLM_ROOT="/opt/litellm"
+            sudo mkdir -p "$LITELLM_ROOT/postgres"
+            if [ -f "$REPO_DIR/deploy/litellm/sync-litellm.sh" ]; then
+              litellm_out="$(sudo bash "$REPO_DIR/deploy/litellm/sync-litellm.sh" "$REPO_DIR" "$LITELLM_ROOT")"
+              echo "$litellm_out"
+              sudo install -m 0644 \
+                "$REPO_DIR/deploy/litellm/litellm-compose.service.example" \
+                /etc/systemd/system/litellm-compose.service
+              sudo systemctl daemon-reload
+              if [ -f "$LITELLM_ROOT/litellm.env" ]; then
+                recreate=0
+                if echo "$litellm_out" | grep -q 'LITELLM_CHANGED=1'; then
+                  recreate=1
+                fi
+                sudo env RECREATE_PROXY="$recreate" bash "$LITELLM_ROOT/litellm-up.sh"
+                sudo systemctl enable litellm-compose.service
+              else
+                echo "LiteLLM env is missing at $LITELLM_ROOT/litellm.env — files synced, stack not started"
+              fi
+            else
+              echo "repo deploy/litellm is missing — skip"
+            fi
+
             echo "== Install checklist sort worker =="
             # The worker's ExecStartPre calls /opt/dsh/dsh-healthcheck.sh.
             # Skip it until the DSH sidecar is installed.

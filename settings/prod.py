@@ -39,6 +39,10 @@ if not POLICY_CACHE_URL:
 # artifacts and WhiteNoise remains a safe application-level fallback.
 STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
+# LiteLLM stays on loopback. The master key comes from prod.env, never from git.
+if not (LITELLM_BASE_URL or "").strip():
+    LITELLM_BASE_URL = "http://127.0.0.1:4000"
+
 # Headless DSH runs inside the compose stack, not on the gunicorn PATH.
 # Local inbox paths on the laptop must stay off in production.
 DSH_SORT_ALLOW_LOCAL_INBOX = env.bool("DSH_SORT_ALLOW_LOCAL_INBOX", default=False)

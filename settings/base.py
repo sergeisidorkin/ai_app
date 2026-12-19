@@ -475,6 +475,21 @@ ONLYOFFICE_DOCX_SOURCE_TOKEN_TTL = env.int("ONLYOFFICE_DOCX_SOURCE_TOKEN_TTL", d
 NEXTCLOUD_DEFAULT_GROUP = env("NEXTCLOUD_DEFAULT_GROUP", default="staff")
 NEXTCLOUD_DEFAULT_QUOTA = env("NEXTCLOUD_DEFAULT_QUOTA", default="")
 
+# === LiteLLM Proxy (personal AI console gateway) ===
+# Loopback management API. Provider master keys stay in /opt/litellm/litellm.env.
+LITELLM_BASE_URL = env("LITELLM_BASE_URL", default="http://127.0.0.1:4000")
+LITELLM_MASTER_KEY = env("LITELLM_MASTER_KEY", default="")
+LITELLM_TIMEOUT = env.float("LITELLM_TIMEOUT", default=30.0)
+LITELLM_DEFAULT_MAX_BUDGET = env.float("LITELLM_DEFAULT_MAX_BUDGET", default=25.0)
+LITELLM_DEFAULT_BUDGET_DURATION = env("LITELLM_DEFAULT_BUDGET_DURATION", default="30d")
+LITELLM_DEFAULT_RPM_LIMIT = env.int("LITELLM_DEFAULT_RPM_LIMIT", default=30)
+LITELLM_DEFAULT_TPM_LIMIT = env.int("LITELLM_DEFAULT_TPM_LIMIT", default=0)
+LITELLM_DEFAULT_MODELS = tuple(
+    model
+    for model in env.list("LITELLM_DEFAULT_MODELS", default=[])
+    if str(model).strip()
+)
+
 # === DeepSeek Harness admin console ===
 DSH_BASE_URL = env("DSH_BASE_URL", default="")
 DSH_LAUNCH_URL_FILE = env("DSH_LAUNCH_URL_FILE", default="")
