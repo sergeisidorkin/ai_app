@@ -48,9 +48,11 @@ services:
     ports:
       - "127.0.0.1:${LITELLM_PORT:-4000}:4000"
     networks:
-      - litellm_internal
-      - litellm_egress
-      - opencode_llm
+      litellm_internal:
+      litellm_egress:
+      opencode_llm:
+        aliases:
+          - litellm
     depends_on:
       litellm-postgres:
         condition: service_healthy

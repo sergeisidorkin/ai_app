@@ -1,0 +1,3 @@
+# Installed by deploy.yml as /etc/sudoers.d/ai-app-opencode-ctl.
+# The placeholder APP_USER is replaced with the account that runs gunicorn.
+APP_USER ALL=(root) NOPASSWD: /opt/opencode/opencode-ctl.sh

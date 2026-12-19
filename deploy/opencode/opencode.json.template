@@ -1,0 +1,28 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "corporate-gateway/Qwen/Qwen3.5-27B",
+  "update": "disable",
+  "providers": {
+    "corporate-gateway": {
+      "name": "Corporate gateway",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "env": ["LITELLM_VIRTUAL_KEY"],
+      "settings": {
+        "baseURL": "http://litellm:4000/v1",
+        "apiKey": "{env:LITELLM_VIRTUAL_KEY}"
+      },
+      "discovery": {
+        "format": "litellm"
+      }
+    }
+  },
+  "policies": [
+    { "action": "provider.use", "resource": "*", "effect": "deny" },
+    { "action": "provider.use", "resource": "corporate-gateway", "effect": "allow" }
+  ],
+  "permissions": [
+    { "action": "webfetch", "resource": "*", "effect": "deny" },
+    { "action": "websearch", "resource": "*", "effect": "deny" }
+  ],
+  "skills": ["/opt/imc/skills"]
+}

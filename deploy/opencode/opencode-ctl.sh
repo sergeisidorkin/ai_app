@@ -1,0 +1,546 @@
+#!/usr/bin/env bash
+# Narrow root helper for personal OpenCode containers.
+# Django never receives the Docker socket. Secrets arrive on stdin, not argv.
+set -euo pipefail
+
+ROOT_DIR="${OPENCODE_ROOT:-/opt/opencode}"
+IMAGE_NAME="${OPENCODE_IMAGE:-imc-opencode}"
+IMAGE_TAG="${OPENCODE_VERSION:-2.6.4}"
+NETWORK_NAME="${OPENCODE_NETWORK:-opencode-llm}"
+PORT_BASE="${OPENCODE_PORT_BASE:-4100}"
+CONTAINER_PORT=4096
+DRY_RUN="${OPENCODE_CTL_DRY_RUN:-0}"
+
+log() { printf '%s\n' "$*" >&2; }
+fail() { log "$*"; exit 1; }
+
+usage() {
+  cat >&2 <<'EOF'
+usage:
+  opencode-ctl.sh ensure <user_id> <slot>
+  opencode-ctl.sh touch <user_id>
+  opencode-ctl.sh stop <user_id>
+  opencode-ctl.sh status <user_id>
+  opencode-ctl.sh sync-mounts <user_id>
+  opencode-ctl.sh reap-idle [max_idle_sec]
+EOF
+  exit 2
+}
+
+require_root_unless_dry() {
+  if [[ "$DRY_RUN" != "1" && "$(id -u)" -ne 0 ]]; then
+    fail "opencode-ctl.sh must run as root"
+  fi
+}
+
+valid_user_id() {
+  [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || fail "user_id must be a positive integer"
+}
+
+valid_slot() {
+  [[ "${1:-}" =~ ^[0-9]+$ ]] || fail "slot must be an integer"
+  (( "$1" >= 0 && "$1" <= 99 )) || fail "slot must be in 0..99"
+}
+
+valid_idle() {
+  [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || fail "max_idle_sec must be a positive integer"
+}
+
+user_dir() {
+  printf '%s/users/u-%s\n' "$ROOT_DIR" "$1"
+}
+
+container_name() {
+  printf 'opencode-u-%s\n' "$1"
+}
+
+host_port() {
+  printf '%s\n' "$((PORT_BASE + $1))"
+}
+
+safe_project_name() {
+  python3 - "$1" "$2" <<'PY'
+import re
+import sys
+
+project_id = sys.argv[1]
+raw = sys.argv[2]
+cleaned = re.sub(r"[\\/\n\r\t]+", " ", raw).strip()
+cleaned = cleaned.replace("..", "")
+cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+if not cleaned:
+    cleaned = f"project-{project_id}"
+print(cleaned[:120])
+PY
+}
+
+read_descriptor() {
+  python3 -c '
+import json, sys
+raw = sys.stdin.read()
+if not raw.strip():
+    raise SystemExit("stdin JSON descriptor is required")
+try:
+    data = json.loads(raw)
+except json.JSONDecodeError as exc:
+    raise SystemExit(f"stdin is not valid JSON: {exc}") from exc
+if not isinstance(data, dict):
+    raise SystemExit("stdin JSON must be an object")
+password = str(data.get("opencode_password") or "").strip()
+key = str(data.get("litellm_virtual_key") or "").strip()
+projects = data.get("projects") or []
+if not isinstance(projects, list):
+    raise SystemExit("projects must be a list")
+clean = []
+for item in projects:
+    if not isinstance(item, dict):
+        raise SystemExit("each project must be an object")
+    project_id = str(item.get("id") or "").strip()
+    disk_path = str(item.get("disk_path") or "").strip()
+    name = str(item.get("name") or item.get("code_and_name") or project_id)
+    if not project_id.isdigit() or project_id.startswith("0"):
+        raise SystemExit("project id must be a positive integer")
+    if not disk_path.startswith("/") or ".." in disk_path or "\n" in disk_path:
+        raise SystemExit("project disk_path is invalid")
+    clean.append({"id": project_id, "disk_path": disk_path, "name": name})
+print(json.dumps({
+    "opencode_password": password,
+    "litellm_virtual_key": key,
+    "projects": clean,
+}, ensure_ascii=False))
+'
+}
+
+write_user_files() {
+  local user_id="$1"
+  local slot="$2"
+  local descriptor="$3"
+  local dest
+  dest="$(user_dir "$user_id")"
+  python3 - "$dest" "$slot" "$ROOT_DIR/opencode.json.template" "$descriptor" <<'PY'
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+dest = Path(sys.argv[1])
+slot = sys.argv[2]
+template = Path(sys.argv[3])
+data = json.loads(sys.argv[4])
+password = data["opencode_password"]
+key = data["litellm_virtual_key"]
+if not password or not key:
+    raise SystemExit("opencode_password and litellm_virtual_key are required")
+
+for rel in ("data", "config", "drafts", "live-context", "cache", "local"):
+    path = dest / rel
+    path.mkdir(parents=True, exist_ok=True)
+    os.chmod(path, 0o700)
+
+runtime = dest / "runtime.env"
+runtime.write_text(
+    "\n".join(
+        [
+            f"OPENCODE_PASSWORD={password}",
+            f"LITELLM_VIRTUAL_KEY={key}",
+            f"OPENCODE_SLOT={slot}",
+            "",
+        ]
+    ),
+    encoding="utf-8",
+)
+os.chmod(runtime, 0o600)
+
+config_path = dest / "config" / "opencode.json"
+config_path.write_text(template.read_text(encoding="utf-8"), encoding="utf-8")
+os.chmod(config_path, 0o600)
+
+mounts = dest / "mounts.json"
+mounts.write_text(json.dumps(data["projects"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+os.chmod(mounts, 0o600)
+
+last_active = dest / "last_active"
+if not last_active.exists():
+    last_active.write_text(str(int(__import__("time").time())) + "\n", encoding="utf-8")
+os.chmod(dest, 0o700)
+for path in dest.rglob("*"):
+    try:
+        os.chown(path, 1000, 1000)
+    except PermissionError:
+        pass
+try:
+    os.chown(dest, 1000, 1000)
+except PermissionError:
+    pass
+PY
+}
+
+load_runtime_value() {
+  local file="$1"
+  local key="$2"
+  python3 - "$file" "$key" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+wanted = sys.argv[2]
+if not path.is_file():
+    raise SystemExit(0)
+for raw in path.read_text(encoding="utf-8").splitlines():
+    line = raw.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    name, value = line.split("=", 1)
+    if name.strip() == wanted:
+        print(value)
+        break
+PY
+}
+
+ensure_mounts() {
+  local descriptor="$1"
+  local project_id disk_path
+  while IFS=$'\t' read -r project_id disk_path; do
+    [[ -n "$project_id" ]] || continue
+    if [[ "$DRY_RUN" == "1" ]]; then
+      OPENCODE_MOUNT_DRY_RUN=1 "$ROOT_DIR/mount-project-ro.sh" mount "$project_id" "$disk_path" >/dev/null
+    else
+      "$ROOT_DIR/mount-project-ro.sh" mount "$project_id" "$disk_path" >/dev/null
+    fi
+  done < <(python3 - "$descriptor" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+for item in data["projects"]:
+    print(f"{item['id']}\t{item['disk_path']}")
+PY
+)
+}
+
+slot_owner() {
+  local wanted_slot="$1"
+  local wanted_user="$2"
+  local runtime slot
+  shopt -s nullglob
+  for runtime in "$ROOT_DIR"/users/u-*/runtime.env; do
+    slot="$(load_runtime_value "$runtime" OPENCODE_SLOT)"
+    if [[ "$slot" == "$wanted_slot" ]]; then
+      local owner
+      owner="$(basename "$(dirname "$runtime")")"
+      owner="${owner#u-}"
+      if [[ "$owner" != "$wanted_user" ]]; then
+        printf '%s\n' "$owner"
+        return 0
+      fi
+    fi
+  done
+}
+
+container_running() {
+  local name="$1"
+  docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null | grep -qx true
+}
+
+wait_healthy() {
+  local port="$1"
+  local password="$2"
+  local i
+  for i in $(seq 1 40); do
+    if curl -fsS --max-time 2 -u "opencode:${password}" "http://127.0.0.1:${port}/api/info" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  fail "OpenCode did not become ready on 127.0.0.1:${port}"
+}
+
+start_container() {
+  local user_id="$1"
+  local slot="$2"
+  local descriptor="$3"
+  local name port dest password
+  name="$(container_name "$user_id")"
+  port="$(host_port "$slot")"
+  dest="$(user_dir "$user_id")"
+  password="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["opencode_password"])' "$descriptor")"
+
+  local -a mounts=()
+  while IFS=$'\t' read -r project_id bind_name; do
+    [[ -n "$project_id" ]] || continue
+    mounts+=(-v "$ROOT_DIR/project-mounts-ro/${project_id}:/projects/${bind_name}:ro")
+  done < <(python3 - "$descriptor" <<'PY'
+import json, re, sys
+data = json.loads(sys.argv[1])
+for item in data["projects"]:
+    raw = item.get("name") or item["id"]
+    cleaned = re.sub(r"[\\/\n\r\t]+", " ", raw).strip().replace("..", "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .") or f"project-{item['id']}"
+    print(f"{item['id']}\t{cleaned[:120]}")
+PY
+)
+
+  if [[ "$DRY_RUN" == "1" ]]; then
+    printf 'DRY_RUN=1\n'
+    printf 'CONTAINER=%s\n' "$name"
+    printf 'HOST_PORT=%s\n' "$port"
+    printf 'NETWORK=%s\n' "$NETWORK_NAME"
+    printf 'IMAGE=%s:%s\n' "$IMAGE_NAME" "$IMAGE_TAG"
+    python3 - "$descriptor" <<'PY'
+import json, re, sys
+data = json.loads(sys.argv[1])
+for item in data["projects"]:
+    raw = item.get("name") or item["id"]
+    cleaned = re.sub(r"[\\/\n\r\t]+", " ", raw).strip().replace("..", "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .") or f"project-{item['id']}"
+    print(f"BIND={item['id']}:/projects/{cleaned[:120]}")
+PY
+    return 0
+  fi
+
+  docker network inspect "$NETWORK_NAME" >/dev/null 2>&1 \
+    || fail "docker network $NETWORK_NAME is missing"
+
+  if docker inspect "$name" >/dev/null 2>&1; then
+    docker rm -f "$name" >/dev/null
+  fi
+
+  docker run -d \
+    --name "$name" \
+    --network "$NETWORK_NAME" \
+    --restart unless-stopped \
+    --memory 2g \
+    --memory-swap 2g \
+    --cpus 2.0 \
+    --pids-limit 256 \
+    --cap-drop ALL \
+    --security-opt no-new-privileges:true \
+    --read-only \
+    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m \
+    --user 1000:1000 \
+    -p "127.0.0.1:${port}:${CONTAINER_PORT}" \
+    --env-file "$dest/runtime.env" \
+    -e HOME=/home/opencode \
+    -e TMPDIR=/home/opencode/.cache \
+    -v "$dest/local:/home/opencode/.local" \
+    -v "$dest/data:/home/opencode/.local/share/opencode" \
+    -v "$dest/config:/home/opencode/.config/opencode" \
+    -v "$dest/cache:/home/opencode/.cache" \
+    -v "$dest/drafts:/workspace/drafts" \
+    -v "$dest/live-context:/home/opencode/live-context" \
+    -v "$ROOT_DIR/skills:/opt/imc/skills:ro" \
+    "${mounts[@]}" \
+    "${IMAGE_NAME}:${IMAGE_TAG}" \
+    serve --hostname 0.0.0.0 --port "$CONTAINER_PORT" >/dev/null
+
+  wait_healthy "$port" "$password"
+}
+
+cmd_ensure() {
+  [[ $# -eq 2 ]] || usage
+  valid_user_id "$1"
+  valid_slot "$2"
+  require_root_unless_dry
+  local descriptor owner
+  descriptor="$(read_descriptor)"
+  owner="$(slot_owner "$2" "$1" || true)"
+  [[ -z "$owner" ]] || fail "slot $2 is already used by user $owner"
+  if [[ "$DRY_RUN" != "1" ]]; then
+    mkdir -p "$ROOT_DIR/users" "$ROOT_DIR/project-mounts-ro" "$ROOT_DIR/skills"
+    chmod 711 "$ROOT_DIR/project-mounts-ro" || true
+  fi
+  ensure_mounts "$descriptor"
+  if [[ "$DRY_RUN" != "1" ]]; then
+    write_user_files "$1" "$2" "$descriptor"
+  fi
+  start_container "$1" "$2" "$descriptor"
+}
+
+cmd_touch() {
+  [[ $# -eq 1 ]] || usage
+  valid_user_id "$1"
+  require_root_unless_dry
+  local dest
+  dest="$(user_dir "$1")"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    printf 'TOUCH=%s\n' "$dest/last_active"
+    return 0
+  fi
+  mkdir -p "$dest"
+  date +%s > "$dest/last_active"
+}
+
+cmd_stop() {
+  [[ $# -eq 1 ]] || usage
+  valid_user_id "$1"
+  require_root_unless_dry
+  local name
+  name="$(container_name "$1")"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    printf 'STOP=%s\n' "$name"
+    return 0
+  fi
+  if docker inspect "$name" >/dev/null 2>&1; then
+    docker rm -f "$name" >/dev/null
+  fi
+}
+
+cmd_status() {
+  [[ $# -eq 1 ]] || usage
+  valid_user_id "$1"
+  require_root_unless_dry
+  local name
+  name="$(container_name "$1")"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    printf '{"state":"stopped","mem_mb":0,"uptime_sec":0}\n'
+    return 0
+  fi
+  python3 - "$name" <<'PY'
+import json, subprocess, sys, time
+name = sys.argv[1]
+try:
+    raw = subprocess.check_output(
+        ["docker", "inspect", name],
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+except subprocess.CalledProcessError:
+    print(json.dumps({"state": "stopped", "mem_mb": 0, "uptime_sec": 0}))
+    raise SystemExit(0)
+info = json.loads(raw)[0]
+running = bool(info.get("State", {}).get("Running"))
+started = info.get("State", {}).get("StartedAt") or ""
+uptime = 0
+if running and started:
+    # docker StartedAt is RFC3339; a failed parse stays 0.
+    try:
+        from datetime import datetime, timezone
+        started_dt = datetime.fromisoformat(started.replace("Z", "+00:00"))
+        uptime = max(0, int(time.time() - started_dt.timestamp()))
+    except Exception:
+        uptime = 0
+mem_mb = 0
+if running:
+    try:
+        stats = subprocess.check_output(
+            ["docker", "stats", "--no-stream", "--format", "{{.MemUsage}}", name],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).split("/", 1)[0].strip()
+        number = "".join(ch for ch in stats if ch.isdigit() or ch == ".")
+        unit = "".join(ch for ch in stats if ch.isalpha()).lower()
+        value = float(number or 0)
+        if unit.startswith("gi"):
+            mem_mb = int(value * 1024)
+        elif unit.startswith("ki"):
+            mem_mb = int(value / 1024)
+        else:
+            mem_mb = int(value)
+    except Exception:
+        mem_mb = 0
+print(json.dumps({
+    "state": "running" if running else "stopped",
+    "mem_mb": mem_mb,
+    "uptime_sec": uptime,
+}))
+PY
+}
+
+cmd_sync_mounts() {
+  [[ $# -eq 1 ]] || usage
+  valid_user_id "$1"
+  require_root_unless_dry
+  local descriptor dest slot
+  descriptor="$(read_descriptor)"
+  dest="$(user_dir "$1")"
+  slot="$(load_runtime_value "$dest/runtime.env" OPENCODE_SLOT)"
+  if [[ -z "$slot" ]]; then
+    fail "user $1 has no slot yet; call ensure first"
+  fi
+  valid_slot "$slot"
+  ensure_mounts "$descriptor"
+  if [[ "$DRY_RUN" != "1" ]]; then
+    # Keep the existing password and key if the new descriptor omits them.
+    if ! python3 -c 'import json,sys; d=json.loads(sys.argv[1]); raise SystemExit(0 if d.get("opencode_password") and d.get("litellm_virtual_key") else 1)' "$descriptor"; then
+      descriptor="$(python3 - "$descriptor" "$dest/runtime.env" <<'PY'
+import json, sys
+from pathlib import Path
+data = json.loads(sys.argv[1])
+values = {}
+path = Path(sys.argv[2])
+if path.is_file():
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        if "=" in raw and not raw.strip().startswith("#"):
+            name, value = raw.split("=", 1)
+            values[name.strip()] = value
+data["opencode_password"] = data.get("opencode_password") or values.get("OPENCODE_PASSWORD", "")
+data["litellm_virtual_key"] = data.get("litellm_virtual_key") or values.get("LITELLM_VIRTUAL_KEY", "")
+print(json.dumps(data, ensure_ascii=False))
+PY
+)"
+    fi
+    write_user_files "$1" "$slot" "$descriptor"
+  fi
+  start_container "$1" "$slot" "$descriptor"
+}
+
+session_busy() {
+  local user_id="$1"
+  local dest port password payload
+  dest="$(user_dir "$user_id")"
+  port="$(host_port "$(load_runtime_value "$dest/runtime.env" OPENCODE_SLOT)")"
+  password="$(load_runtime_value "$dest/runtime.env" OPENCODE_PASSWORD)"
+  [[ -n "$password" ]] || return 1
+  payload="$(curl -fsS --max-time 3 -u "opencode:${password}" "http://127.0.0.1:${port}/api/session/active" || true)"
+  python3 - "$payload" <<'PY'
+import json, sys
+raw = sys.argv[1].strip()
+if not raw:
+    raise SystemExit(1)
+try:
+    body = json.loads(raw)
+except json.JSONDecodeError:
+    raise SystemExit(1)
+data = body.get("data") if isinstance(body, dict) else None
+raise SystemExit(0 if isinstance(data, dict) and data else 1)
+PY
+}
+
+cmd_reap_idle() {
+  local max_idle="${1:-2700}"
+  [[ $# -le 1 ]] || usage
+  valid_idle "$max_idle"
+  require_root_unless_dry
+  local now dest user_id last
+  now="$(date +%s)"
+  shopt -s nullglob
+  for dest in "$ROOT_DIR"/users/u-*; do
+    user_id="${dest##*/u-}"
+    [[ "$user_id" =~ ^[1-9][0-9]*$ ]] || continue
+    last=0
+    [[ -f "$dest/last_active" ]] && last="$(tr -d '[:space:]' < "$dest/last_active")"
+    [[ "$last" =~ ^[0-9]+$ ]] || last=0
+    if (( now - last <= max_idle )); then
+      continue
+    fi
+    if [[ "$DRY_RUN" == "1" ]]; then
+      printf 'REAP=%s\n' "$user_id"
+      continue
+    fi
+    if container_running "$(container_name "$user_id")" && session_busy "$user_id"; then
+      continue
+    fi
+    cmd_stop "$user_id"
+  done
+}
+
+[[ $# -ge 1 ]] || usage
+command_name="$1"
+shift
+case "$command_name" in
+  ensure) cmd_ensure "$@" ;;
+  touch) cmd_touch "$@" ;;
+  stop) cmd_stop "$@" ;;
+  status) cmd_status "$@" ;;
+  sync-mounts) cmd_sync_mounts "$@" ;;
+  reap-idle) cmd_reap_idle "$@" ;;
+  *) usage ;;
+esac
