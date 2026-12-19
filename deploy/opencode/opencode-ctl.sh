@@ -10,6 +10,8 @@ NETWORK_NAME="${OPENCODE_NETWORK:-opencode-llm}"
 PORT_BASE="${OPENCODE_PORT_BASE:-4100}"
 CONTAINER_PORT=4096
 DRY_RUN="${OPENCODE_CTL_DRY_RUN:-0}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FILES_PY="$SCRIPT_DIR/write-user-files.py"
 
 log() { printf '%s\n' "$*" >&2; }
 fail() { log "$*"; exit 1; }
@@ -117,84 +119,16 @@ write_user_files() {
   local descriptor="$3"
   local dest
   dest="$(user_dir "$user_id")"
-  python3 - "$dest" "$slot" "$ROOT_DIR/opencode.json.template" "$descriptor" <<'PY'
-import json
-import os
-import stat
-import sys
-from pathlib import Path
-
-dest = Path(sys.argv[1])
-slot = sys.argv[2]
-template = Path(sys.argv[3])
-data = json.loads(sys.argv[4])
-password = data["opencode_password"]
-key = data["litellm_virtual_key"]
-if not password or not key:
-    raise SystemExit("opencode_password and litellm_virtual_key are required")
-
-for rel in ("data", "config", "drafts", "live-context", "cache", "local"):
-    path = dest / rel
-    path.mkdir(parents=True, exist_ok=True)
-    os.chmod(path, 0o700)
-
-runtime = dest / "runtime.env"
-runtime.write_text(
-    "\n".join(
-        [
-            f"OPENCODE_PASSWORD={password}",
-            f"LITELLM_VIRTUAL_KEY={key}",
-            f"OPENCODE_SLOT={slot}",
-            "",
-        ]
-    ),
-    encoding="utf-8",
-)
-os.chmod(runtime, 0o600)
-
-config_path = dest / "config" / "opencode.json"
-config_path.write_text(template.read_text(encoding="utf-8"), encoding="utf-8")
-os.chmod(config_path, 0o600)
-
-mounts = dest / "mounts.json"
-mounts.write_text(json.dumps(data["projects"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-os.chmod(mounts, 0o600)
-
-last_active = dest / "last_active"
-if not last_active.exists():
-    last_active.write_text(str(int(__import__("time").time())) + "\n", encoding="utf-8")
-os.chmod(dest, 0o700)
-for path in dest.rglob("*"):
-    try:
-        os.chown(path, 1000, 1000)
-    except PermissionError:
-        pass
-try:
-    os.chown(dest, 1000, 1000)
-except PermissionError:
-    pass
-PY
+  [[ -f "$FILES_PY" ]] || fail "write-user-files.py is missing"
+  # Descriptor stays on stdin. The helper replaces symlinks instead of following them.
+  printf '%s' "$descriptor" | python3 "$FILES_PY" write "$dest" "$slot" "$ROOT_DIR/opencode.json.template"
 }
 
 load_runtime_value() {
   local file="$1"
   local key="$2"
-  python3 - "$file" "$key" <<'PY'
-import sys
-from pathlib import Path
-path = Path(sys.argv[1])
-wanted = sys.argv[2]
-if not path.is_file():
-    raise SystemExit(0)
-for raw in path.read_text(encoding="utf-8").splitlines():
-    line = raw.strip()
-    if not line or line.startswith("#") or "=" not in line:
-        continue
-    name, value = line.split("=", 1)
-    if name.strip() == wanted:
-        print(value)
-        break
-PY
+  [[ -f "$FILES_PY" ]] || fail "write-user-files.py is missing"
+  python3 "$FILES_PY" read-value "$file" "$key"
 }
 
 ensure_mounts() {
@@ -364,8 +298,8 @@ cmd_touch() {
     printf 'TOUCH=%s\n' "$dest/last_active"
     return 0
   fi
-  mkdir -p "$dest"
-  date +%s > "$dest/last_active"
+  [[ -f "$FILES_PY" ]] || fail "write-user-files.py is missing"
+  python3 "$FILES_PY" touch "$dest"
 }
 
 cmd_stop() {
@@ -516,7 +450,9 @@ cmd_reap_idle() {
     user_id="${dest##*/u-}"
     [[ "$user_id" =~ ^[1-9][0-9]*$ ]] || continue
     last=0
-    [[ -f "$dest/last_active" ]] && last="$(tr -d '[:space:]' < "$dest/last_active")"
+    if [[ -f "$FILES_PY" ]]; then
+      last="$(python3 "$FILES_PY" read-last-active "$dest/last_active" || true)"
+    fi
     [[ "$last" =~ ^[0-9]+$ ]] || last=0
     if (( now - last <= max_idle )); then
       continue

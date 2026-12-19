@@ -251,11 +251,17 @@ jobs:
             if [ -f "$REPO_DIR/deploy/opencode/sync-opencode.sh" ]; then
               opencode_out="$(sudo bash "$REPO_DIR/deploy/opencode/sync-opencode.sh" "$REPO_DIR" "$OPENCODE_ROOT")"
               echo "$opencode_out"
-              if echo "$opencode_out" | grep -q 'OPENCODE_CHANGED=1'; then
-                echo "OpenCode image files changed — rebuild imc-opencode"
+              opencode_sha="$(printf '%s\n' "$opencode_out" | sed -n 's/^OPENCODE_SHA256=//p' | tail -n 1)"
+              opencode_stamp="$OPENCODE_ROOT/.ai-app-opencode.sha256"
+              if echo "$opencode_out" | grep -q 'OPENCODE_CHANGED=1' \
+                || ! sudo docker image inspect imc-opencode:2.6.4 >/dev/null 2>&1; then
+                echo "OpenCode image files changed or image missing — rebuild imc-opencode"
                 sudo docker build \
                   -t imc-opencode:2.6.4 \
                   "$OPENCODE_ROOT"
+                if [ -n "$opencode_sha" ]; then
+                  printf '%s\n' "$opencode_sha" | sudo tee "$opencode_stamp" >/dev/null
+                fi
               else
                 echo "OpenCode image unchanged"
               fi

@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Copy OpenCode host files from a repo checkout into OPENCODE_ROOT
 # without touching per-user volumes or project mounts.
-# Prints OPENCODE_CHANGED=1 when the image should be rebuilt.
+# Prints OPENCODE_SHA256 and OPENCODE_CHANGED=1 when the image should be rebuilt.
+# The checksum stamp is written by Deploy only after a successful image build.
 
 usage() {
   echo "usage: sync-opencode.sh REPO_DIR OPENCODE_ROOT" >&2
@@ -31,6 +32,7 @@ FILES=(
   container-healthcheck.sh
   sync-opencode.sh
   opencode-ctl.sh
+  write-user-files.py
   mount-project-ro.sh
   opencode.json.template
   opencode.env.example
@@ -76,6 +78,7 @@ chmod 0755 \
   "$OPENCODE_ROOT/container-healthcheck.sh" \
   "$OPENCODE_ROOT/sync-opencode.sh" \
   "$OPENCODE_ROOT/opencode-ctl.sh" \
+  "$OPENCODE_ROOT/write-user-files.py" \
   "$OPENCODE_ROOT/mount-project-ro.sh" 2>/dev/null || true
 chown root:root "$OPENCODE_ROOT/opencode-ctl.sh" "$OPENCODE_ROOT/mount-project-ro.sh" 2>/dev/null || true
 
@@ -87,8 +90,8 @@ fi
 stamp_file="$OPENCODE_ROOT/.ai-app-opencode.sha256"
 previous=""
 [[ -f "$stamp_file" ]] && previous="$(tr -d '[:space:]' < "$stamp_file")"
-printf '%s\n' "$desired" > "$stamp_file"
 
+echo "OPENCODE_SHA256=$desired"
 if [[ "$desired" != "$previous" ]]; then
   echo "OPENCODE_CHANGED=1"
 else

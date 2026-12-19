@@ -2455,6 +2455,14 @@ class OpenCodeCtlValidationTests(SimpleTestCase):
         for script in (self.ctl, self.mount, self.repo_root / "deploy" / "opencode" / "sync-opencode.sh"):
             result = subprocess.run(["bash", "-n", str(script)], check=False, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
+        helper = self.repo_root / "deploy" / "opencode" / "write-user-files.py"
+        compiled = subprocess.run(
+            [sys.executable, "-m", "py_compile", str(helper)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(compiled.returncode, 0, compiled.stderr)
 
     def test_rejects_injected_user_slot_and_extra_args(self):
         bad_user = self._ctl(["status", "1;id"])
@@ -2560,12 +2568,73 @@ class OpenCodeCtlValidationTests(SimpleTestCase):
                 text=True,
             )
             self.assertIn("OPENCODE_CHANGED=1", first.stdout)
+            self.assertRegex(first.stdout, r"OPENCODE_SHA256=[0-9a-f]{64}")
             self.assertEqual(user_file.read_text(encoding="utf-8"), "keep\n")
             self.assertTrue((dest / "opencode-ctl.sh").is_file())
+            self.assertTrue((dest / "write-user-files.py").is_file())
+            stamp = dest / ".ai-app-opencode.sha256"
+            self.assertFalse(stamp.exists())
             second = subprocess.run(
                 ["bash", str(script), str(self.repo_root), str(dest)],
                 check=True,
                 capture_output=True,
                 text=True,
             )
-            self.assertIn("OPENCODE_CHANGED=0", second.stdout)
+            self.assertIn("OPENCODE_CHANGED=1", second.stdout)
+            digest = ""
+            for line in first.stdout.splitlines():
+                if line.startswith("OPENCODE_SHA256="):
+                    digest = line.split("=", 1)[1]
+            stamp.write_text(digest + "\n", encoding="utf-8")
+            third = subprocess.run(
+                ["bash", str(script), str(self.repo_root), str(dest)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertIn("OPENCODE_CHANGED=0", third.stdout)
+            self.assertEqual(stamp.read_text(encoding="utf-8").strip(), digest)
+
+    def test_user_file_writes_do_not_follow_symlinks(self):
+        helper = self.repo_root / "deploy" / "opencode" / "write-user-files.py"
+        template = self.repo_root / "deploy" / "opencode" / "opencode.json.template"
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            dest = root / "users" / "u-7"
+            drafts = dest / "drafts"
+            config = dest / "config"
+            drafts.mkdir(parents=True)
+            config.mkdir(parents=True)
+            victim = root / "victim.txt"
+            victim.write_text("do-not-touch\n", encoding="utf-8")
+            before = victim.stat()
+            (drafts / "escape").symlink_to(victim)
+            (config / "opencode.json").symlink_to(victim)
+            (dest / "runtime.env").symlink_to(victim)
+            payload = json.dumps(
+                {
+                    "opencode_password": "container-secret",
+                    "litellm_virtual_key": "sk-virtual-test",
+                    "projects": [],
+                }
+            )
+            result = subprocess.run(
+                [sys.executable, str(helper), "write", str(dest), "3", str(template)],
+                input=payload,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(victim.read_text(encoding="utf-8"), "do-not-touch\n")
+            after = victim.stat()
+            self.assertEqual(after.st_uid, before.st_uid)
+            self.assertEqual(after.st_ino, before.st_ino)
+            self.assertTrue((dest / "runtime.env").is_file())
+            self.assertFalse((dest / "runtime.env").is_symlink())
+            self.assertTrue((config / "opencode.json").is_file())
+            self.assertFalse((config / "opencode.json").is_symlink())
+            self.assertTrue((drafts / "escape").is_symlink())
+            self.assertNotIn("container-secret", result.stdout)
+            self.assertNotIn("sk-virtual-test", result.stdout)
+            self.assertNotIn("container-secret", victim.read_text(encoding="utf-8"))

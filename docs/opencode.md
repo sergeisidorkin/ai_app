@@ -13,6 +13,7 @@ belong to later pull requests.
   Dockerfile
   sync-opencode.sh
   opencode-ctl.sh
+  write-user-files.py
   mount-project-ro.sh
   opencode.json.template
   skills/
@@ -30,7 +31,8 @@ After merge to `main`, `.github/workflows/deploy.yml`:
 - creates `/opt/opencode/{users,project-mounts-ro,skills}`
 - creates the internal `opencode-llm` network when it is missing
 - copies `deploy/opencode` with `sync-opencode.sh`
-- rebuilds `imc-opencode:2.6.4` when the checksum changes
+- rebuilds `imc-opencode:2.6.4` when the checksum changes or the image is missing
+- records `.ai-app-opencode.sha256` only after that image build succeeds
 - installs sudoers with `visudo -cf`
 - enables `opencode-idle-reaper.timer`
 
