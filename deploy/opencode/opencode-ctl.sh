@@ -8,6 +8,7 @@ IMAGE_NAME="${OPENCODE_IMAGE:-imc-opencode}"
 IMAGE_TAG="${OPENCODE_VERSION:-2.6.4}"
 NETWORK_NAME="${OPENCODE_NETWORK:-opencode-llm}"
 PUBLISH_NETWORK="${OPENCODE_PUBLISH_NETWORK:-opencode-publish}"
+PUBLISH_BRIDGE="${OPENCODE_PUBLISH_BRIDGE:-br-opencode-pub}"
 PORT_BASE="${OPENCODE_PORT_BASE:-4100}"
 CONTAINER_PORT=4096
 DRY_RUN="${OPENCODE_CTL_DRY_RUN:-0}"
@@ -198,6 +199,14 @@ require_console_networks() {
     || fail "docker network $NETWORK_NAME must stay internal"
   [[ "$(network_is_internal "$PUBLISH_NETWORK")" == "false" ]] \
     || fail "docker network $PUBLISH_NETWORK must not be internal"
+  local publish_bridge
+  publish_bridge="$(docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' "$PUBLISH_NETWORK")"
+  [[ "$publish_bridge" == "$PUBLISH_BRIDGE" ]] \
+    || fail "docker network $PUBLISH_NETWORK must use bridge $PUBLISH_BRIDGE"
+  iptables -C DOCKER-USER -i "$PUBLISH_BRIDGE" -j OPENCODE-PUB-FWD >/dev/null 2>&1 \
+    || fail "opencode-publish outbound firewall is missing"
+  iptables -C INPUT -i "$PUBLISH_BRIDGE" -j OPENCODE-PUB-IN >/dev/null 2>&1 \
+    || fail "opencode-publish host firewall is missing"
 }
 
 wait_healthy() {
