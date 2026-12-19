@@ -12,7 +12,7 @@ from django.core.management.base import CommandError
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 
 from core.ai_console.crypto import decrypt_secret, encrypt_secret
-from core.ai_console.service import reissue_console_key, sync_console_budget
+from core.ai_console.service import AiConsoleError, reissue_console_key, restore_console_access, sync_console_budget
 from core.ai_console.views import safe_next_path
 from core.ai_console.projects import allowed_project_descriptors, projects_digest
 from core.ai_console.tickets import dumps_console_cookie
@@ -350,7 +350,7 @@ class _FakeLiteLLM:
         return True
 
     def generate_user_key(self, user, **kwargs):
-        self.generated.append((user.pk, kwargs.get("max_budget")))
+        self.generated.append((user.pk, kwargs.get("max_budget"), kwargs.get("key_alias")))
         return {"key": f"sk-virtual-new-{user.pk}"}
 
     def update_key(self, key, **kwargs):
@@ -501,6 +501,68 @@ class PersonalAiConsoleAdminTests(TestCase):
         ):
             reissue_console_key(self.console)
         self.assertIn("sk-virtual-pilot", self.fake.blocked)
+
+    def test_admin_save_does_not_unblock_inactive_user(self):
+        patches = self._patches()
+        with patches[0], patches[1], patches[2]:
+            self.staff.is_active = False
+            self.staff.save(update_fields=["is_active"])
+            self.fake.unblocked.clear()
+            response = self.client.post(
+                f"/admin/core/personalaiconsole/{self.console.pk}/change/",
+                {
+                    "enabled": "on",
+                    "monthly_budget_usd": "12.50",
+                    "_save": "Save",
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.fake.unblocked, [])
+        self.assertIn("sk-virtual-pilot", self.fake.blocked)
+
+    def test_restore_console_access_skips_inactive_user(self):
+        self.staff.is_active = False
+        self.staff.save(update_fields=["is_active"])
+        with patch("core.ai_console.service.LiteLLMClient", return_value=self.fake):
+            restore_console_access(self.console)
+        self.assertEqual(self.fake.unblocked, [])
+        self.assertEqual(self.fake.generated, [])
+
+    def test_reissue_keeps_old_key_when_revocation_fails(self):
+        from core.litellm_client import LiteLLMError
+
+        def _fail(key):
+            raise LiteLLMError("revoke failed")
+
+        self.fake.delete_key = _fail
+        self.fake.block_key = _fail
+        with (
+            patch("core.ai_console.service.LiteLLMClient", return_value=self.fake),
+            patch("core.ai_console.service.stop_container"),
+        ):
+            with self.assertRaises(AiConsoleError):
+                reissue_console_key(self.console)
+        self.console.refresh_from_db()
+        self.assertEqual(decrypt_secret(self.console.litellm_virtual_key_encrypted), "sk-virtual-pilot")
+        self.assertEqual(self.fake.generated[0][0], self.staff.pk)
+
+    def test_reissue_does_not_revoke_old_key_when_issuance_fails(self):
+        from core.litellm_client import LiteLLMError
+
+        def _generate(user, **kwargs):
+            raise LiteLLMError("generate failed")
+
+        self.fake.generate_user_key = _generate
+        with (
+            patch("core.ai_console.service.LiteLLMClient", return_value=self.fake),
+            patch("core.ai_console.service.stop_container"),
+        ):
+            with self.assertRaises(AiConsoleError):
+                reissue_console_key(self.console)
+        self.console.refresh_from_db()
+        self.assertEqual(decrypt_secret(self.console.litellm_virtual_key_encrypted), "sk-virtual-pilot")
+        self.assertEqual(self.fake.deleted, [])
+        self.assertEqual(self.fake.blocked, [])
 
 
 @override_settings(

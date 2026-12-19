@@ -159,6 +159,8 @@ def sync_console_budget(console: PersonalAiConsole) -> None:
 def restore_console_access(console: PersonalAiConsole) -> None:
     if not console.enabled:
         return
+    if not getattr(console.user, "is_active", False):
+        return
     provision_console_secrets(console)
     key = _console_key(console)
     if not key:
@@ -180,24 +182,52 @@ def stop_console(console: PersonalAiConsole) -> None:
         raise AiConsoleError("Не удалось остановить персональную консоль ИИ.", status=503) from exc
 
 
+def _revoke_virtual_key(client: LiteLLMClient, key: str) -> None:
+    try:
+        client.delete_key(key)
+        return
+    except LiteLLMError:
+        pass
+    try:
+        client.block_key(key)
+    except LiteLLMError as exc:
+        raise AiConsoleError("Не удалось отозвать ключ LiteLLM.", status=503) from exc
+
+
 def reissue_console_key(console: PersonalAiConsole) -> None:
     old_key = _console_key(console)
     client = LiteLLMClient()
     if not client.is_configured():
         raise AiConsoleError("Шлюз LiteLLM не настроен.", status=503)
+    alias = f"{litellm_key_alias(console.user)}-r{secrets.token_hex(3)}"[:255]
+    try:
+        body = client.generate_user_key(
+            console.user,
+            max_budget=float(console.monthly_budget_usd),
+            key_alias=alias,
+        )
+    except LiteLLMError as exc:
+        raise AiConsoleError("Не удалось выпустить ключ LiteLLM.", status=503) from exc
+    new_key = str(body.get("key") or "").strip()
+    if not new_key:
+        raise AiConsoleError("Не удалось выпустить ключ LiteLLM.", status=503)
     if old_key:
         try:
-            client.delete_key(old_key)
-        except LiteLLMError:
+            _revoke_virtual_key(client, old_key)
+        except AiConsoleError:
             try:
-                client.block_key(old_key)
-            except LiteLLMError:
+                _revoke_virtual_key(client, new_key)
+            except AiConsoleError:
                 pass
-    try:
-        _issue_virtual_key(console)
-    except AiConsoleError:
-        raise
+            raise
+    console.litellm_virtual_key_encrypted = encrypt_secret(new_key)
+    console.litellm_key_alias = alias
     console.save(update_fields=["litellm_virtual_key_encrypted", "litellm_key_alias", "updated_at"])
+    if not console.enabled or not getattr(console.user, "is_active", False):
+        try:
+            client.block_key(new_key)
+        except LiteLLMError:
+            pass
     try:
         stop_container(console.user_id)
     except OpenCodeCtlError:
