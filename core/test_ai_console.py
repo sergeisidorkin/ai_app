@@ -1,14 +1,18 @@
 import base64
 import subprocess
 import tempfile
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 
-from core.ai_console.crypto import encrypt_secret
+from core.ai_console.crypto import decrypt_secret, encrypt_secret
+from core.ai_console.service import reissue_console_key, sync_console_budget
 from core.ai_console.views import safe_next_path
 from core.ai_console.projects import allowed_project_descriptors, projects_digest
 from core.ai_console.tickets import dumps_console_cookie
@@ -28,6 +32,8 @@ CONSOLE_SETTINGS = {
     "AI_CONSOLE_COOKIE_SECURE": False,
     "AI_CONSOLE_PUBLIC_URL": "https://ai.example.test",
     "AI_CONSOLE_APP_URL": "https://app.example.test",
+    "LITELLM_BASE_URL": "http://127.0.0.1:4000",
+    "LITELLM_MASTER_KEY": "sk-master-test",
 }
 
 
@@ -315,3 +321,221 @@ class AiConsoleDeployFilesTests(SimpleTestCase):
             )
             self.assertNotEqual(bad.returncode, 0)
             self.assertNotIn(b"host-secret", bad.stdout)
+
+    def test_docs_use_admin_instead_of_django_shell(self):
+        text = (self.root / "docs" / "ai-console.md").read_text(encoding="utf-8")
+        self.assertIn("check_ai_console", text)
+        self.assertIn("Django Admin", text)
+        self.assertNotIn("Django shell", text)
+
+
+def _superuser(username):
+    return User.objects.create_superuser(
+        username=username,
+        email=username,
+        password="Secret123!",
+    )
+
+
+class _FakeLiteLLM:
+    def __init__(self):
+        self.generated = []
+        self.updated = []
+        self.blocked = []
+        self.unblocked = []
+        self.deleted = []
+        self.info_calls = []
+
+    def is_configured(self):
+        return True
+
+    def generate_user_key(self, user, **kwargs):
+        self.generated.append((user.pk, kwargs.get("max_budget")))
+        return {"key": f"sk-virtual-new-{user.pk}"}
+
+    def update_key(self, key, **kwargs):
+        self.updated.append((key, kwargs.get("max_budget")))
+        return {"ok": True}
+
+    def block_key(self, key):
+        self.blocked.append(key)
+        return {"blocked": True}
+
+    def unblock_key(self, key):
+        self.unblocked.append(key)
+        return {"blocked": False}
+
+    def delete_key(self, key):
+        self.deleted.append(key)
+        return {"deleted": True}
+
+    def key_info(self, key):
+        self.info_calls.append(key)
+        return {"info": {"spend": 1.25, "max_budget": 25, "blocked": False}}
+
+    def health(self):
+        return True
+
+
+@override_settings(**CONSOLE_SETTINGS)
+class PersonalAiConsoleAdminTests(TestCase):
+    def setUp(self):
+        self.admin_user = _superuser("console-admin@example.com")
+        self.staff = _staff("console-pilot@example.com")
+        self.console = _console(self.staff, 8, "password-pilot", key="sk-virtual-pilot")
+        self.client = Client()
+        self.client.force_login(self.admin_user)
+        self.fake = _FakeLiteLLM()
+
+    def _patches(self):
+        return (
+            patch("core.ai_console.service.LiteLLMClient", return_value=self.fake),
+            patch(
+                "core.ai_console.service.container_status",
+                return_value={"state": "running", "mem_mb": 412, "uptime_sec": 90},
+            ),
+            patch("core.ai_console.service.stop_container"),
+        )
+
+    def test_staff_cannot_open_console_admin(self):
+        staff_client = Client()
+        staff_client.force_login(self.staff)
+        response = staff_client.get("/admin/core/personalaiconsole/")
+        self.assertIn(response.status_code, (302, 403))
+
+    def test_change_page_shows_spend_and_hides_secrets(self):
+        patches = self._patches()
+        with patches[0], patches[1], patches[2]:
+            response = self.client.get(f"/admin/core/personalaiconsole/{self.console.pk}/change/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "1.25 / 25 USD")
+        self.assertContains(response, "running")
+        self.assertContains(response, "412")
+        self.assertNotContains(response, "sk-virtual-pilot")
+        self.assertNotContains(response, "password-pilot")
+        self.assertNotContains(response, "sk-master-test")
+
+    def test_budget_change_syncs_litellm(self):
+        patches = self._patches()
+        with patches[0], patches[1], patches[2]:
+            response = self.client.post(
+                f"/admin/core/personalaiconsole/{self.console.pk}/change/",
+                {
+                    "enabled": "on",
+                    "monthly_budget_usd": "12.50",
+                    "_save": "Save",
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        self.console.refresh_from_db()
+        self.assertEqual(str(self.console.monthly_budget_usd), "12.50")
+        self.assertIn(("sk-virtual-pilot", 12.5), self.fake.updated)
+
+    def test_stop_action_stops_container(self):
+        patches = self._patches()
+        with patches[0], patches[1], patches[2] as stop_container:
+            response = self.client.post(
+                "/admin/core/personalaiconsole/",
+                {
+                    "action": "stop_selected_consoles",
+                    "_selected_action": [str(self.console.pk)],
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        stop_container.assert_called_with(self.staff.pk)
+
+    def test_reissue_action_replaces_key_without_showing_it(self):
+        patches = self._patches()
+        with patches[0], patches[1], patches[2] as stop_container:
+            response = self.client.post(
+                "/admin/core/personalaiconsole/",
+                {
+                    "action": "reissue_selected_keys",
+                    "_selected_action": [str(self.console.pk)],
+                },
+                follow=True,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.console.refresh_from_db()
+        self.assertEqual(decrypt_secret(self.console.litellm_virtual_key_encrypted), "sk-virtual-new-%s" % self.staff.pk)
+        self.assertIn("sk-virtual-pilot", self.fake.deleted)
+        stop_container.assert_called_with(self.staff.pk)
+        self.assertNotContains(response, "sk-virtual-new-%s" % self.staff.pk)
+        self.assertNotContains(response, "sk-virtual-pilot")
+
+    def test_add_console_allocates_slot_and_issues_key(self):
+        patches = self._patches()
+        with patches[0], patches[1], patches[2]:
+            response = self.client.post(
+                "/admin/core/personalaiconsole/add/",
+                {
+                    "user": str(self.admin_user.pk),
+                    "enabled": "on",
+                    "monthly_budget_usd": "25.00",
+                    "_save": "Save",
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        created = PersonalAiConsole.objects.get(user=self.admin_user)
+        self.assertTrue(created.enabled)
+        self.assertEqual(created.slot, 0)
+        self.assertTrue(created.litellm_virtual_key_encrypted)
+        self.assertEqual(self.fake.generated[0][0], self.admin_user.pk)
+
+    def test_sync_console_budget_updates_existing_key(self):
+        self.console.monthly_budget_usd = 18
+        with patch("core.ai_console.service.LiteLLMClient", return_value=self.fake):
+            sync_console_budget(self.console)
+        self.assertEqual(self.fake.updated, [("sk-virtual-pilot", 18.0)])
+
+    def test_reissue_console_key_blocks_when_delete_fails(self):
+        from core.litellm_client import LiteLLMError
+
+        def _delete(key):
+            raise LiteLLMError("delete failed")
+
+        self.fake.delete_key = _delete
+        with (
+            patch("core.ai_console.service.LiteLLMClient", return_value=self.fake),
+            patch("core.ai_console.service.stop_container"),
+        ):
+            reissue_console_key(self.console)
+        self.assertIn("sk-virtual-pilot", self.fake.blocked)
+
+
+@override_settings(
+    **CONSOLE_SETTINGS,
+    AI_CONSOLE_CTL_SCRIPT=str(Path(__file__).resolve().parents[1] / "deploy" / "opencode" / "opencode-ctl.sh"),
+)
+class CheckAiConsoleCommandTests(TestCase):
+    def test_reports_spend_and_container_without_secrets(self):
+        user = _staff("console-check@example.com")
+        _console(user, 9, "password-check", key="sk-virtual-check")
+        fake = _FakeLiteLLM()
+        out = StringIO()
+        with (
+            patch("core.management.commands.check_ai_console.LiteLLMClient", return_value=fake),
+            patch("core.ai_console.service.LiteLLMClient", return_value=fake),
+            patch(
+                "core.ai_console.service.container_status",
+                return_value={"state": "exited", "mem_mb": 0, "uptime_sec": 0},
+            ),
+        ):
+            call_command("check_ai_console", stdout=out)
+        text = out.getvalue()
+        self.assertIn("litellm: ok", text)
+        self.assertIn("spend=1.25/25", text)
+        self.assertIn("container=exited", text)
+        self.assertIn("check_ai_console: ok", text)
+        self.assertNotIn("sk-virtual-check", text)
+        self.assertNotIn("password-check", text)
+        self.assertNotIn("sk-master-test", text)
+
+    def test_missing_console_for_user_fails(self):
+        fake = _FakeLiteLLM()
+        with (
+            patch("core.management.commands.check_ai_console.LiteLLMClient", return_value=fake),
+            patch("core.ai_console.service.LiteLLMClient", return_value=fake),
+        ):
+            with self.assertRaises(CommandError):
+                call_command("check_ai_console", user_ids=[999999], stdout=StringIO())

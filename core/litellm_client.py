@@ -118,13 +118,66 @@ class LiteLLMClient:
         token = str(key or "").strip()
         if not token:
             raise LiteLLMError("Не задан виртуальный ключ для блокировки.")
-        return self._request("POST", "/key/block", json={"key": token})
+        return self._request("POST", "/key/block", json={"key": token}, redact=(token,))
+
+    def unblock_key(self, key) -> dict[str, Any]:
+        token = str(key or "").strip()
+        if not token:
+            raise LiteLLMError("Не задан виртуальный ключ для разблокировки.")
+        return self._request("POST", "/key/unblock", json={"key": token}, redact=(token,))
+
+    def delete_key(self, key) -> dict[str, Any]:
+        token = str(key or "").strip()
+        if not token:
+            raise LiteLLMError("Не задан виртуальный ключ для удаления.")
+        return self._request("POST", "/key/delete", json={"keys": [token]}, redact=(token,))
+
+    def update_key(self, key, *, max_budget=None, budget_duration=None, rpm_limit=None) -> dict[str, Any]:
+        token = str(key or "").strip()
+        if not token:
+            raise LiteLLMError("Не задан виртуальный ключ для обновления.")
+        payload: dict[str, Any] = {"key": token}
+        if max_budget is not None and max_budget != "":
+            payload["max_budget"] = float(max_budget)
+        if budget_duration:
+            payload["budget_duration"] = str(budget_duration)
+        if rpm_limit not in (None, ""):
+            payload["rpm_limit"] = int(rpm_limit)
+        return self._request("POST", "/key/update", json=payload, redact=(token,))
 
     def key_info(self, key) -> dict[str, Any]:
         token = str(key or "").strip()
         if not token:
             raise LiteLLMError("Не задан виртуальный ключ для запроса сведений.")
-        return self._request("GET", "/key/info", params={"key": token})
+        return self._request("GET", "/key/info", params={"key": token}, redact=(token,))
+
+    def health(self) -> bool:
+        if not self.base_url:
+            raise LiteLLMError("Не задан LITELLM_BASE_URL.")
+        if not str(self.master_key or "").strip():
+            raise LiteLLMError("Не задан LITELLM_MASTER_KEY.")
+        last_error = None
+        for path in ("/health/liveliness", "/health"):
+            url = urljoin(self.base_url + "/", path.lstrip("/"))
+            try:
+                response = self.http.request(
+                    "GET",
+                    url,
+                    headers=self._headers(),
+                    timeout=self.timeout,
+                )
+            except requests.RequestException:
+                raise LiteLLMError(
+                    "LiteLLM недоступен: соединение прервано или истекло время ожидания."
+                ) from None
+            if response.status_code < 400:
+                return True
+            last_error = LiteLLMError(self._error_message(response))
+            if response.status_code != 404:
+                raise last_error
+        if last_error is not None:
+            raise last_error
+        raise LiteLLMError("LiteLLM не ответил на проверку состояния.")
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -132,7 +185,7 @@ class LiteLLMClient:
             "Content-Type": "application/json",
         }
 
-    def _request(self, method, path, *, json=None, params=None) -> dict[str, Any]:
+    def _request(self, method, path, *, json=None, params=None, redact=()) -> dict[str, Any]:
         if not self.base_url:
             raise LiteLLMError("Не задан LITELLM_BASE_URL.")
         if not str(self.master_key or "").strip():
@@ -155,7 +208,7 @@ class LiteLLMClient:
                 "LiteLLM недоступен: соединение прервано или истекло время ожидания."
             ) from None
         if response.status_code >= 400:
-            raise LiteLLMError(self._error_message(response))
+            raise LiteLLMError(self._error_message(response, extra_secrets=redact))
         if not response.content:
             return {}
         try:
@@ -166,7 +219,7 @@ class LiteLLMClient:
             raise LiteLLMError("LiteLLM вернул неожиданный ответ.")
         return body
 
-    def _error_message(self, response) -> str:
+    def _error_message(self, response, extra_secrets=()) -> str:
         detail = ""
         try:
             body = response.json()
@@ -182,14 +235,14 @@ class LiteLLMClient:
                 detail = str(body.get("detail"))
             elif body.get("message"):
                 detail = str(body.get("message"))
-        detail = self._redact(detail)
+        detail = self._redact(detail, extra_secrets=extra_secrets)
         if detail:
             return f"LiteLLM вернул HTTP {response.status_code}: {detail}"
         return f"LiteLLM вернул HTTP {response.status_code}."
 
-    def _redact(self, text: str) -> str:
+    def _redact(self, text: str, extra_secrets=()) -> str:
         redacted = str(text or "")
-        secrets = [str(self.master_key or "").strip()]
+        secrets = [str(self.master_key or "").strip(), *[str(item or "").strip() for item in extra_secrets]]
         for secret in secrets:
             if secret:
                 redacted = redacted.replace(secret, "[redacted]")
