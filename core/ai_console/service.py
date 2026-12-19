@@ -14,6 +14,7 @@ from core.ai_console.crypto import decrypt_secret, encrypt_secret
 from core.ai_console.ctl import (
     OpenCodeCtlError,
     container_is_running,
+    container_status,
     ensure_container,
     stop_container,
     sync_mounts,
@@ -82,22 +83,216 @@ def get_or_create_console(user) -> PersonalAiConsole:
             console.opencode_password_encrypted = encrypt_secret(_new_password())
             changed.append("opencode_password_encrypted")
         if not console.litellm_virtual_key_encrypted:
-            client = LiteLLMClient()
-            if not client.is_configured():
-                raise AiConsoleError("Шлюз LiteLLM не настроен.", status=503)
-            try:
-                body = client.generate_user_key(
-                    user,
-                    max_budget=float(console.monthly_budget_usd),
-                )
-            except LiteLLMError as exc:
-                raise AiConsoleError("Не удалось выпустить ключ LiteLLM.", status=503) from exc
-            console.litellm_virtual_key_encrypted = encrypt_secret(str(body.get("key") or ""))
-            console.litellm_key_alias = litellm_key_alias(user)
+            _issue_virtual_key(console)
             changed.extend(["litellm_virtual_key_encrypted", "litellm_key_alias"])
         if changed:
             console.save(update_fields=[*changed, "updated_at"])
         return console
+
+
+def _console_key(console: PersonalAiConsole) -> str:
+    if not console.litellm_virtual_key_encrypted:
+        return ""
+    try:
+        return decrypt_secret(console.litellm_virtual_key_encrypted)
+    except Exception:
+        return ""
+
+
+def _safe_text(text, *secrets) -> str:
+    redacted = str(text or "")
+    for secret in secrets:
+        token = str(secret or "").strip()
+        if token:
+            redacted = redacted.replace(token, "[redacted]")
+    return redacted
+
+
+def _issue_virtual_key(console: PersonalAiConsole) -> str:
+    client = LiteLLMClient()
+    if not client.is_configured():
+        raise AiConsoleError("Шлюз LiteLLM не настроен.", status=503)
+    try:
+        body = client.generate_user_key(
+            console.user,
+            max_budget=float(console.monthly_budget_usd),
+        )
+    except LiteLLMError as exc:
+        raise AiConsoleError("Не удалось выпустить ключ LiteLLM.", status=503) from exc
+    key = str(body.get("key") or "").strip()
+    if not key:
+        raise AiConsoleError("Не удалось выпустить ключ LiteLLM.", status=503)
+    console.litellm_virtual_key_encrypted = encrypt_secret(key)
+    console.litellm_key_alias = litellm_key_alias(console.user)
+    return key
+
+
+def provision_console_secrets(console: PersonalAiConsole) -> PersonalAiConsole:
+    changed = []
+    if not console.opencode_password_encrypted:
+        console.opencode_password_encrypted = encrypt_secret(_new_password())
+        changed.append("opencode_password_encrypted")
+    if not console.litellm_virtual_key_encrypted:
+        _issue_virtual_key(console)
+        changed.extend(["litellm_virtual_key_encrypted", "litellm_key_alias"])
+    if changed:
+        console.save(update_fields=[*changed, "updated_at"])
+    return console
+
+
+def sync_console_budget(console: PersonalAiConsole) -> None:
+    key = _console_key(console)
+    if not key:
+        return
+    client = LiteLLMClient()
+    if not client.is_configured():
+        raise AiConsoleError("Шлюз LiteLLM не настроен.", status=503)
+    try:
+        client.update_key(key, max_budget=float(console.monthly_budget_usd))
+    except LiteLLMError as exc:
+        raise AiConsoleError(
+            _safe_text("Не удалось обновить бюджет LiteLLM.", key),
+            status=503,
+        ) from exc
+
+
+def restore_console_access(console: PersonalAiConsole) -> None:
+    if not console.enabled:
+        return
+    if not getattr(console.user, "is_active", False):
+        return
+    provision_console_secrets(console)
+    key = _console_key(console)
+    if not key:
+        return
+    client = LiteLLMClient()
+    if not client.is_configured():
+        raise AiConsoleError("Шлюз LiteLLM не настроен.", status=503)
+    try:
+        client.unblock_key(key)
+    except LiteLLMError as exc:
+        raise AiConsoleError("Не удалось разблокировать ключ LiteLLM.", status=503) from exc
+    sync_console_budget(console)
+
+
+def stop_console(console: PersonalAiConsole) -> None:
+    try:
+        stop_container(console.user_id)
+    except OpenCodeCtlError as exc:
+        raise AiConsoleError("Не удалось остановить персональную консоль ИИ.", status=503) from exc
+
+
+def _revoke_virtual_key(client: LiteLLMClient, key: str) -> None:
+    try:
+        client.delete_key(key)
+        return
+    except LiteLLMError:
+        pass
+    try:
+        client.block_key(key)
+    except LiteLLMError as exc:
+        raise AiConsoleError("Не удалось отозвать ключ LiteLLM.", status=503) from exc
+
+
+def reissue_console_key(console: PersonalAiConsole) -> None:
+    old_key = _console_key(console)
+    client = LiteLLMClient()
+    if not client.is_configured():
+        raise AiConsoleError("Шлюз LiteLLM не настроен.", status=503)
+    alias = f"{litellm_key_alias(console.user)}-r{secrets.token_hex(3)}"[:255]
+    try:
+        body = client.generate_user_key(
+            console.user,
+            max_budget=float(console.monthly_budget_usd),
+            key_alias=alias,
+        )
+    except LiteLLMError as exc:
+        raise AiConsoleError("Не удалось выпустить ключ LiteLLM.", status=503) from exc
+    new_key = str(body.get("key") or "").strip()
+    if not new_key:
+        raise AiConsoleError("Не удалось выпустить ключ LiteLLM.", status=503)
+    if old_key:
+        try:
+            _revoke_virtual_key(client, old_key)
+        except AiConsoleError:
+            try:
+                _revoke_virtual_key(client, new_key)
+            except AiConsoleError:
+                pass
+            raise
+    console.litellm_virtual_key_encrypted = encrypt_secret(new_key)
+    console.litellm_key_alias = alias
+    console.save(update_fields=["litellm_virtual_key_encrypted", "litellm_key_alias", "updated_at"])
+    if not console.enabled or not getattr(console.user, "is_active", False):
+        try:
+            client.block_key(new_key)
+        except LiteLLMError:
+            pass
+    try:
+        stop_container(console.user_id)
+    except OpenCodeCtlError:
+        pass
+
+
+def _spend_from_info(body: dict) -> tuple[object, object, object]:
+    info = body.get("info") if isinstance(body.get("info"), dict) else body
+    if not isinstance(info, dict):
+        info = {}
+    spend = info.get("spend")
+    max_budget = info.get("max_budget")
+    blocked = info.get("blocked")
+    return spend, max_budget, blocked
+
+
+def console_spend_snapshot(console: PersonalAiConsole) -> dict:
+    key = _console_key(console)
+    if not key:
+        return {"issued": False, "spend": None, "max_budget": None, "blocked": None, "error": ""}
+    client = LiteLLMClient()
+    if not client.is_configured():
+        return {
+            "issued": True,
+            "spend": None,
+            "max_budget": None,
+            "blocked": None,
+            "error": "Шлюз LiteLLM не настроен.",
+        }
+    try:
+        body = client.key_info(key)
+    except LiteLLMError as exc:
+        return {
+            "issued": True,
+            "spend": None,
+            "max_budget": None,
+            "blocked": None,
+            "error": _safe_text(str(exc), key),
+        }
+    spend, max_budget, blocked = _spend_from_info(body)
+    return {
+        "issued": True,
+        "spend": spend,
+        "max_budget": max_budget,
+        "blocked": blocked,
+        "error": "",
+    }
+
+
+def console_container_snapshot(console: PersonalAiConsole) -> dict:
+    try:
+        body = container_status(console.user_id)
+    except OpenCodeCtlError as exc:
+        return {
+            "state": "unknown",
+            "mem_mb": None,
+            "uptime_sec": None,
+            "error": str(exc),
+        }
+    return {
+        "state": str(body.get("state") or "unknown"),
+        "mem_mb": body.get("mem_mb"),
+        "uptime_sec": body.get("uptime_sec"),
+        "error": "",
+    }
 
 
 def console_secrets(console: PersonalAiConsole) -> tuple[str, str]:
@@ -194,12 +389,7 @@ def revoke_console_access(user, *, disable=False) -> None:
     if disable and console.enabled:
         console.enabled = False
         console.save(update_fields=["enabled", "updated_at"])
-    key = ""
-    if console.litellm_virtual_key_encrypted:
-        try:
-            key = decrypt_secret(console.litellm_virtual_key_encrypted)
-        except Exception:
-            key = ""
+    key = _console_key(console)
     if key:
         client = LiteLLMClient()
         if client.is_configured():

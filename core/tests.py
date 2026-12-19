@@ -2294,6 +2294,49 @@ class LiteLLMClientTests(SimpleTestCase):
         self.assertEqual(calls[1][1], "http://127.0.0.1:4000/key/info")
         self.assertEqual(calls[1][3], {"key": "sk-virtual-1"})
 
+    def test_update_unblock_delete_and_health(self):
+        calls = []
+
+        class Http:
+            def request(self, method, url, **kwargs):
+                calls.append((method, url, kwargs.get("json"), kwargs.get("params")))
+                if url.endswith("/health/liveliness"):
+                    return _LiteLLMFakeResponse(status_code=200, text="I'm alive!")
+                return _LiteLLMFakeResponse(payload={"ok": True})
+
+        client = self._client(Http())
+        client.update_key("sk-virtual-1", max_budget=12.5)
+        client.unblock_key("sk-virtual-1")
+        client.delete_key("sk-virtual-1")
+        self.assertTrue(client.health())
+
+        self.assertEqual(calls[0][0], "POST")
+        self.assertEqual(calls[0][1], "http://127.0.0.1:4000/key/update")
+        self.assertEqual(calls[0][2], {"key": "sk-virtual-1", "max_budget": 12.5})
+        self.assertEqual(calls[1][1], "http://127.0.0.1:4000/key/unblock")
+        self.assertEqual(calls[1][2], {"key": "sk-virtual-1"})
+        self.assertEqual(calls[2][1], "http://127.0.0.1:4000/key/delete")
+        self.assertEqual(calls[2][2], {"keys": ["sk-virtual-1"]})
+        self.assertEqual(calls[3][0], "GET")
+        self.assertEqual(calls[3][1], "http://127.0.0.1:4000/health/liveliness")
+
+    def test_update_error_does_not_leak_virtual_key(self):
+        from core.litellm_client import LiteLLMError
+
+        class Http:
+            def request(self, method, url, **kwargs):
+                return _LiteLLMFakeResponse(
+                    status_code=400,
+                    payload={"error": {"message": "bad key sk-virtual-1"}},
+                )
+
+        with self.assertRaises(LiteLLMError) as raised:
+            self._client(Http()).update_key("sk-virtual-1", max_budget=10)
+        message = str(raised.exception)
+        self.assertIn("HTTP 400", message)
+        self.assertNotIn("sk-virtual-1", message)
+        self.assertIn("[redacted]", message)
+
     def test_http_error_does_not_leak_master_key(self):
         from core.litellm_client import LiteLLMError
 

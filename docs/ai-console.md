@@ -21,9 +21,16 @@ auth check, and nginx sends the browser to the wake page. Drafts stay in
 `/workspace/drafts` and can be uploaded to Nextcloud
 `99_AI_Черновики/<username>/`.
 
-Until the later admin pull request, a console is opened only when
-`PersonalAiConsole.enabled` is true. `AI_CONSOLE_AUTO_PROVISION_STAFF`
-stays off in production.
+A console opens only when `PersonalAiConsole.enabled` is true.
+`AI_CONSOLE_AUTO_PROVISION_STAFF` stays off in production. Superusers
+enable a pilot user in Django Admin under **Персональные консоли ИИ**:
+create the row, set the monthly budget, and leave the console enabled.
+The same page shows LiteLLM spend and container state, and the actions
+stop a container or reissue a virtual key. Changing `monthly_budget_usd`
+updates the LiteLLM key budget. Secrets are not shown.
+
+`python manage.py check_ai_console` reports gateway health, container
+state, and spend without printing keys.
 
 ## What Deploy installs
 
@@ -48,5 +55,7 @@ Do not paste keys into chat.
    `nginx -t && systemctl reload nginx`.
 4. On the existing `imcmontanai.ru` site, deny `/_internal/` and
    `/_auth/` as in `deploy/nginx.ai_app.example`.
-5. Enable a pilot user by creating `PersonalAiConsole` with
-   `enabled=True` (Django shell) until the admin pull request lands.
+
+PR-4 adds Django Admin and `check_ai_console`. Deploy is enough; there
+is no extra one-time server step. After deploy, enable the pilot group
+in Django Admin.

@@ -2,7 +2,7 @@ from django.contrib.auth import get_user_model
 from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
 
-from core.ai_console.service import revoke_console_access
+from core.ai_console.service import AiConsoleError, restore_console_access, revoke_console_access
 from core.models import PersonalAiConsole
 
 User = get_user_model()
@@ -38,3 +38,9 @@ def _revoke_console_when_disabled(sender, instance, **kwargs):
     was_enabled = getattr(instance, "_ai_console_was_enabled", True)
     if was_enabled and not instance.enabled:
         revoke_console_access(instance.user)
+        return
+    if (not was_enabled) and instance.enabled:
+        try:
+            restore_console_access(instance)
+        except AiConsoleError:
+            pass
