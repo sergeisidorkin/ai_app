@@ -1,0 +1,8 @@
+[Unit]
+Description=Stop idle personal OpenCode containers
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/opencode/opencode-ctl.sh reap-idle 2700

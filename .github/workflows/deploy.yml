@@ -235,6 +235,57 @@ jobs:
               echo "repo deploy/litellm is missing — skip"
             fi
 
+            echo "== OpenCode image and orchestrator =="
+            # Personal on-demand containers. /opt/dsh is not touched.
+            # No user container is started here.
+            OPENCODE_ROOT="/opt/opencode"
+            sudo mkdir -p "$OPENCODE_ROOT/users" "$OPENCODE_ROOT/project-mounts-ro" "$OPENCODE_ROOT/skills"
+            sudo chmod 711 "$OPENCODE_ROOT/project-mounts-ro"
+            if ! sudo docker network inspect opencode-llm >/dev/null 2>&1; then
+              sudo docker network create --internal opencode-llm
+            fi
+            if ! command -v mount.davfs >/dev/null 2>&1; then
+              sudo DEBIAN_FRONTEND=noninteractive apt-get update -y || echo "davfs2 package list was not updated"
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y davfs2 || echo "davfs2 was not installed"
+            fi
+            if [ -f "$REPO_DIR/deploy/opencode/sync-opencode.sh" ]; then
+              opencode_out="$(sudo bash "$REPO_DIR/deploy/opencode/sync-opencode.sh" "$REPO_DIR" "$OPENCODE_ROOT")"
+              echo "$opencode_out"
+              opencode_sha="$(printf '%s\n' "$opencode_out" | sed -n 's/^OPENCODE_SHA256=//p' | tail -n 1)"
+              opencode_stamp="$OPENCODE_ROOT/.ai-app-opencode.sha256"
+              if echo "$opencode_out" | grep -q 'OPENCODE_CHANGED=1' \
+                || ! sudo docker image inspect imc-opencode:2.6.4 >/dev/null 2>&1; then
+                echo "OpenCode image files changed or image missing — rebuild imc-opencode"
+                sudo docker build \
+                  -t imc-opencode:2.6.4 \
+                  "$OPENCODE_ROOT"
+                if [ -n "$opencode_sha" ]; then
+                  printf '%s\n' "$opencode_sha" | sudo tee "$opencode_stamp" >/dev/null
+                fi
+              else
+                echo "OpenCode image unchanged"
+              fi
+              app_user="$(systemctl show -p User --value ai_app 2>/dev/null || true)"
+              if [ -z "$app_user" ]; then
+                app_user="sergei"
+              fi
+              sudo sed "s/^APP_USER /${app_user} /" \
+                "$REPO_DIR/deploy/opencode/ai-app-opencode-ctl.sudoers" > /tmp/ai-app-opencode-ctl.sudoers
+              sudo visudo -cf /tmp/ai-app-opencode-ctl.sudoers
+              sudo install -m 0440 /tmp/ai-app-opencode-ctl.sudoers /etc/sudoers.d/ai-app-opencode-ctl
+              rm -f /tmp/ai-app-opencode-ctl.sudoers
+              sudo install -m 0644 \
+                "$REPO_DIR/deploy/opencode/opencode-idle-reaper.service" \
+                /etc/systemd/system/opencode-idle-reaper.service
+              sudo install -m 0644 \
+                "$REPO_DIR/deploy/opencode/opencode-idle-reaper.timer" \
+                /etc/systemd/system/opencode-idle-reaper.timer
+              sudo systemctl daemon-reload
+              sudo systemctl enable --now opencode-idle-reaper.timer
+            else
+              echo "repo deploy/opencode is missing — skip"
+            fi
+
             echo "== Install checklist sort worker =="
             # The worker's ExecStartPre calls /opt/dsh/dsh-healthcheck.sh.
             # Skip it until the DSH sidecar is installed.

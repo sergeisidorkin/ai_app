@@ -5,10 +5,13 @@
 services:
   litellm:
     networks:
-      - litellm_internal
-      - litellm_egress
-      - opencode_llm
-      - sglang
+      litellm_internal:
+      litellm_egress:
+      opencode_llm:
+        aliases:
+          - litellm
+      sglang:
+
 
 networks:
   sglang:
