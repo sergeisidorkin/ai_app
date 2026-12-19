@@ -66,6 +66,12 @@ class PersonalAiConsole(models.Model):
     last_active = models.DateTimeField("Последняя активность", null=True, blank=True)
     handoff_nonce = models.CharField("Одноразовый вход", max_length=64, blank=True, default="")
     handoff_expires_at = models.DateTimeField("Срок одноразового входа", null=True, blank=True)
+    mounted_projects_digest = models.CharField(
+        "Отпечаток смонтированных проектов",
+        max_length=64,
+        blank=True,
+        default="",
+    )
     created_at = models.DateTimeField("Создано", auto_now_add=True)
     updated_at = models.DateTimeField("Обновлено", auto_now=True)
 

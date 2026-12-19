@@ -2593,6 +2593,7 @@ class OpenCodeCtlValidationTests(SimpleTestCase):
             self.assertEqual(user_file.read_text(encoding="utf-8"), "keep\n")
             self.assertTrue((dest / "opencode-ctl.sh").is_file())
             self.assertTrue((dest / "write-user-files.py").is_file())
+            self.assertTrue((dest / "read-draft.py").is_file())
             stamp = dest / ".ai-app-opencode.sha256"
             self.assertFalse(stamp.exists())
             second = subprocess.run(

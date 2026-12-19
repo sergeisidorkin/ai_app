@@ -23,6 +23,7 @@ from core.ai_console.crypto import decrypt_secret
 from core.ai_console.ctl import OpenCodeCtlError, container_is_running, list_drafts, read_draft
 from core.ai_console.service import (
     AiConsoleError,
+    console_mounts_are_current,
     consume_handoff_nonce,
     ensure_console_running,
     get_or_create_console,
@@ -88,7 +89,7 @@ def ai_console_entry(request):
         drafts = list_drafts(request.user.pk)
     except OpenCodeCtlError:
         drafts = []
-    if running and console is not None:
+    if running and console is not None and console_mounts_are_current(request.user, console):
         return _redirect_with_ticket(request, console, next_path)
     return render(
         request,
@@ -195,15 +196,16 @@ def ai_console_auth_check(request):
         running = container_is_running(user.pk)
     except OpenCodeCtlError:
         running = False
-    if not running:
-        response = HttpResponse(status=503)
-        return response
+    # nginx auth_request only forwards 2xx, 401, and 403. A stopped container
+    # or a stale project mount set must use 403 so the wake redirect can run.
+    if not running or not console_mounts_are_current(user, console):
+        return HttpResponse(status=403)
     try:
         password = decrypt_secret(console.opencode_password_encrypted)
     except Exception:
-        return HttpResponse(status=503)
+        return HttpResponse(status=403)
     if not password:
-        return HttpResponse(status=503)
+        return HttpResponse(status=403)
     touch_console(console)
     token = base64.b64encode(f"opencode:{password}".encode("utf-8")).decode("ascii")
     response = HttpResponse(status=200)

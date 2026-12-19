@@ -14,6 +14,7 @@ The personal console UI and nginx `auth_request` are documented in
   sync-opencode.sh
   opencode-ctl.sh
   write-user-files.py
+  read-draft.py
   mount-project-ro.sh
   opencode.json.template
   skills/

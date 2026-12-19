@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+
 from checklists_app.models import ProjectWorkspace
 from projects_app.office_dsh import user_can_use_workspace
 
@@ -31,3 +34,18 @@ def allowed_project_descriptors(user) -> list[dict]:
             }
         )
     return allowed
+
+
+def projects_digest(projects) -> str:
+    normalized = []
+    for item in projects or []:
+        normalized.append(
+            {
+                "id": int(item["id"]),
+                "disk_path": str(item.get("disk_path") or ""),
+                "name": str(item.get("name") or ""),
+            }
+        )
+    normalized.sort(key=lambda item: item["id"])
+    payload = json.dumps(normalized, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()

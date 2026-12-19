@@ -19,7 +19,7 @@ from core.ai_console.ctl import (
     sync_mounts,
     touch_container,
 )
-from core.ai_console.projects import allowed_project_descriptors
+from core.ai_console.projects import allowed_project_descriptors, projects_digest
 from core.litellm_client import LiteLLMClient, LiteLLMError, litellm_key_alias
 from core.models import PersonalAiConsole
 
@@ -117,6 +117,18 @@ def build_descriptor(user, console: PersonalAiConsole) -> dict:
     }
 
 
+def remember_mounted_projects(console: PersonalAiConsole, projects) -> None:
+    digest = projects_digest(projects)
+    if console.mounted_projects_digest == digest:
+        return
+    console.mounted_projects_digest = digest
+    console.save(update_fields=["mounted_projects_digest", "updated_at"])
+
+
+def console_mounts_are_current(user, console: PersonalAiConsole) -> bool:
+    return console.mounted_projects_digest == projects_digest(allowed_project_descriptors(user))
+
+
 def ensure_console_running(user) -> PersonalAiConsole:
     if not getattr(user, "is_active", False):
         raise AiConsoleError("Учётная запись отключена.", status=403)
@@ -129,6 +141,7 @@ def ensure_console_running(user) -> PersonalAiConsole:
             ensure_container(user.pk, console.slot, descriptor)
     except OpenCodeCtlError as exc:
         raise AiConsoleError("Не удалось запустить персональную консоль ИИ.", status=503) from exc
+    remember_mounted_projects(console, descriptor["projects"])
     touch_console(console, force=True)
     return console
 

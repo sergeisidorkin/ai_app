@@ -43,7 +43,7 @@
   {% if not error %}
   <script>
     (function () {
-      var nextPath = {{ next_path|default:"/"|escapejs }};
+      var nextPath = "{{ next_path|default:'/'|escapejs }}";
       var body = new URLSearchParams();
       body.set("next", nextPath || "/");
       var csrf = "{{ csrf_token }}";

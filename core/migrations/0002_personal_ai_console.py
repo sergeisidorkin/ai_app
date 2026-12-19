@@ -40,6 +40,15 @@ class Migration(migrations.Migration):
                     "handoff_expires_at",
                     models.DateTimeField(blank=True, null=True, verbose_name="Срок одноразового входа"),
                 ),
+                (
+                    "mounted_projects_digest",
+                    models.CharField(
+                        blank=True,
+                        default="",
+                        max_length=64,
+                        verbose_name="Отпечаток смонтированных проектов",
+                    ),
+                ),
                 ("created_at", models.DateTimeField(auto_now_add=True, verbose_name="Создано")),
                 ("updated_at", models.DateTimeField(auto_now=True, verbose_name="Обновлено")),
                 (

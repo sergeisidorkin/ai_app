@@ -12,6 +12,7 @@ CONTAINER_PORT=4096
 DRY_RUN="${OPENCODE_CTL_DRY_RUN:-0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FILES_PY="$SCRIPT_DIR/write-user-files.py"
+DRAFT_PY="$SCRIPT_DIR/read-draft.py"
 
 log() { printf '%s\n' "$*" >&2; }
 fail() { log "$*"; exit 1; }
@@ -485,14 +486,14 @@ cmd_read_draft() {
   valid_user_id "$1"
   valid_draft_name "$2"
   require_root_unless_dry
-  local path
-  path="$(user_dir "$1")/drafts/$2"
+  local drafts
+  drafts="$(user_dir "$1")/drafts"
   if [[ "$DRY_RUN" == "1" ]]; then
-    printf 'READ_DRAFT=%s\n' "$path"
+    printf 'READ_DRAFT=%s\n' "$drafts/$2"
     return 0
   fi
-  [[ -f "$path" && ! -L "$path" ]] || fail "draft not found"
-  cat -- "$path"
+  [[ -f "$DRAFT_PY" ]] || fail "read-draft.py is missing"
+  python3 "$DRAFT_PY" "$drafts" "$2"
 }
 
 cmd_reap_idle() {

@@ -1,5 +1,6 @@
 import base64
 import subprocess
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,7 +10,7 @@ from django.test import Client, SimpleTestCase, TestCase, override_settings
 
 from core.ai_console.crypto import encrypt_secret
 from core.ai_console.views import safe_next_path
-from core.ai_console.projects import allowed_project_descriptors
+from core.ai_console.projects import allowed_project_descriptors, projects_digest
 from core.ai_console.tickets import dumps_console_cookie
 from core.models import PersonalAiConsole
 from policy_app.models import ADMIN_GROUP, EXPERT_GROUP
@@ -67,9 +68,15 @@ class PersonalAiConsoleAuthTests(TestCase):
         client.cookies["ai_console_session"] = cookie
         return client.get("/_internal/ai-console/auth/", **headers)
 
+    def _mark_mounts_current(self, console, user):
+        console.mounted_projects_digest = projects_digest(allowed_project_descriptors(user))
+        console.save(update_fields=["mounted_projects_digest"])
+
     @patch("core.ai_console.views.container_is_running", return_value=True)
     @patch("core.ai_console.views.touch_console")
     def test_auth_request_returns_only_own_port_and_password(self, _touch, _running):
+        self._mark_mounts_current(self.console_a, self.user_a)
+        self._mark_mounts_current(self.console_b, self.user_b)
         response_a = self._auth(
             self.user_a,
             extra={"HTTP_X_UPSTREAM_PORT": "4107", "HTTP_X_UPSTREAM_AUTH": "Basic forged"},
@@ -111,9 +118,17 @@ class PersonalAiConsoleAuthTests(TestCase):
         self.assertFalse(response.has_header("X-Upstream-Auth"))
 
     @patch("core.ai_console.views.container_is_running", return_value=False)
-    def test_asleep_container_returns_503(self, _running):
+    def test_asleep_container_returns_403(self, _running):
         response = self._auth(self.user_a)
-        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.status_code, 403)
+
+    @patch("core.ai_console.views.container_is_running", return_value=True)
+    def test_stale_project_mounts_return_403(self, _running):
+        self.console_a.mounted_projects_digest = "stale"
+        self.console_a.save(update_fields=["mounted_projects_digest"])
+        response = self._auth(self.user_a)
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(response.has_header("X-Upstream-Port"))
 
 
 @override_settings(**CONSOLE_SETTINGS)
@@ -193,6 +208,34 @@ class PersonalAiConsoleMenuTests(TestCase):
         self.assertNotContains(response, "Служебный DSH")
 
 
+@override_settings(**CONSOLE_SETTINGS)
+class PersonalAiConsoleWakePageTests(TestCase):
+    def test_wake_page_quotes_next_path(self):
+        user = _staff("console-wake@example.com")
+        _console(user, 5, "password-wake")
+        client = Client()
+        client.force_login(user)
+        with patch("core.ai_console.views.container_is_running", return_value=False):
+            response = client.get("/ai-console/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'var nextPath = "/";')
+        self.assertNotContains(response, "var nextPath = /;")
+
+    @patch("core.ai_console.views.issue_handoff_nonce", return_value="nonce")
+    @patch("core.ai_console.views.container_is_running", return_value=True)
+    def test_running_console_with_stale_mounts_shows_wake_page(self, _running, _nonce):
+        user = _staff("console-stale@example.com")
+        console = _console(user, 6, "password-stale")
+        console.mounted_projects_digest = "stale"
+        console.save(update_fields=["mounted_projects_digest"])
+        client = Client()
+        client.force_login(user)
+        response = client.get("/ai-console/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Запускаем вашу персональную консоль ИИ")
+        _nonce.assert_not_called()
+
+
 class AiConsoleNextPathTests(SimpleTestCase):
     def test_rejects_protocol_relative_and_absolute_urls(self):
         self.assertEqual(safe_next_path("/session"), "/session")
@@ -210,6 +253,9 @@ class AiConsoleDeployFilesTests(SimpleTestCase):
         self.assertIn("proxy_pass http://127.0.0.1:$ai_upstream_port;", text)
         self.assertIn("X-Ai-Console-Internal", text)
         self.assertIn("/_internal/ai-console/auth/", text)
+        self.assertIn("error_page 401 = @ai_console_login;", text)
+        self.assertIn("error_page 403 = @ai_console_wake;", text)
+        self.assertNotIn("error_page 503", text)
         self.assertNotIn("docker.sock", text)
 
     def test_deploy_copies_nginx_example_and_does_not_reload_nginx(self):
@@ -244,3 +290,28 @@ class AiConsoleDeployFilesTests(SimpleTestCase):
             env=env,
         )
         self.assertNotEqual(bad.returncode, 0)
+
+    def test_read_draft_refuses_symlink(self):
+        helper = self.root / "deploy" / "opencode" / "read-draft.py"
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            drafts = root / "drafts"
+            drafts.mkdir()
+            (drafts / "note.txt").write_text("draft-body\n", encoding="utf-8")
+            secret = root / "secret.txt"
+            secret.write_text("host-secret\n", encoding="utf-8")
+            (drafts / "escape.txt").symlink_to(secret)
+            ok = subprocess.run(
+                ["python3", str(helper), str(drafts), "note.txt"],
+                check=False,
+                capture_output=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertEqual(ok.stdout, b"draft-body\n")
+            bad = subprocess.run(
+                ["python3", str(helper), str(drafts), "escape.txt"],
+                check=False,
+                capture_output=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertNotIn(b"host-secret", bad.stdout)
