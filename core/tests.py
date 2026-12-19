@@ -5,7 +5,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 from pathlib import Path
+
+import yaml
 from unittest.mock import patch
 from types import SimpleNamespace
 
@@ -2293,11 +2296,23 @@ class LiteLLMClientTests(SimpleTestCase):
 
         class Http:
             def request(self, method, url, **kwargs):
-                raise requests.ConnectionError("boom")
+                key = (kwargs.get("params") or {}).get("key", "")
+                raise requests.ConnectionError(
+                    f"HTTPConnectionPool: Max retries exceeded with url: {url}?key={key}"
+                )
 
         with self.assertRaises(LiteLLMError) as raised:
             self._client(Http()).key_info("sk-virtual-1")
         self.assertIn("недоступен", str(raised.exception))
+        formatted = "".join(
+            traceback.format_exception(
+                type(raised.exception),
+                raised.exception,
+                raised.exception.__traceback__,
+            )
+        )
+        self.assertNotIn("sk-virtual-1", formatted)
+        self.assertIsNone(raised.exception.__cause__)
 
         with self.assertRaises(LiteLLMError):
             LiteLLMClient(base_url="", master_key="sk-master-test", http=Http()).block_key("x")
@@ -2327,6 +2342,26 @@ class LiteLLMDeployFilesTests(SimpleTestCase):
         self.assertIn("Qwen/Qwen3.5-27B", config)
         self.assertIn("qwen3.8-27b-local", config)
         self.assertNotRegex(config, r"sk-[A-Za-z0-9]{8,}")
+        self.assertNotIn("alibaba/ccai-pro", config)
+        self.assertNotIn("alibaba/tongyi-tingwu-slp", config)
+        self.assertNotIn("alibaba/qwen-coder-plus", config)
+        self.assertNotIn("alibaba/qwen2-7b-instruct", config)
+
+        catalog = yaml.safe_load(config)
+        for item in catalog["model_list"]:
+            name = item["model_name"]
+            params = item["litellm_params"]
+            info = item.get("model_info") or {}
+            paid_openai = params.get("api_key") in {
+                "os.environ/SILICONFLOW_API_KEY",
+                "os.environ/DASHSCOPE_WS_API_KEY",
+            }
+            if name == "qwen3.8-27b-local":
+                self.assertEqual(info.get("input_cost_per_token"), 0)
+                self.assertEqual(info.get("output_cost_per_token"), 0)
+            elif paid_openai:
+                self.assertGreater(info.get("input_cost_per_token", 0), 0, name)
+                self.assertGreater(info.get("output_cost_per_token", 0), 0, name)
 
     def test_sync_script_copies_catalog_and_keeps_live_env(self):
         script = self.root / "deploy" / "litellm" / "sync-litellm.sh"

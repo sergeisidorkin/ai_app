@@ -73,3 +73,28 @@ After merge to `main`, `.github/workflows/deploy.yml`:
 
 Later catalog edits in `deploy/litellm/litellm-config.yaml` ship through the
 same sync path.
+
+## Catalog pricing
+
+SiliconFlow and Alibaba entries call OpenAI-compatible endpoints, so LiteLLM
+cannot take their cost from the OpenAI price map. Each of those models sets
+`model_info.input_cost_per_token` and `output_cost_per_token`. Without those
+fields an unmapped model is billed at $0 and the virtual-key budget never
+moves.
+
+Prices are USD list rates converted to cost per token:
+
+- SiliconFlow: the public pricing page and model pages
+- Alibaba: International / Singapore list prices for the workspace endpoint
+  in `DASHSCOPE_API_BASE`. The base input-length tier is stored. Peak rates
+  are stored where the official table splits peak and off-peak. Omni models
+  use the text input and text output rates. Where a row lists both
+  non-thinking and thinking output prices, the higher output rate is stored.
+
+Models that Model Studio no longer prices for International chat
+(`ccai-pro`, `tongyi-tingwu-slp`, `qwen-coder-plus`, `qwen2-7b-instruct`)
+are omitted from the gateway catalog. The local SGLang model stays at $0
+because it is not a paid provider call.
+
+Long-context tiers can cost more than the stored base rate. Recheck the
+provider pages when the catalog changes.

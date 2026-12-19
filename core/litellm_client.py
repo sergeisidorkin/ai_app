@@ -147,10 +147,13 @@ class LiteLLMClient:
                 params=params,
                 timeout=self.timeout,
             )
-        except requests.RequestException as exc:
+        except requests.RequestException:
+            # Requests puts the full URL into the exception text. key_info()
+            # sends the virtual key as a query parameter, so the cause must
+            # not stay attached to the sanitized error.
             raise LiteLLMError(
                 "LiteLLM недоступен: соединение прервано или истекло время ожидания."
-            ) from exc
+            ) from None
         if response.status_code >= 400:
             raise LiteLLMError(self._error_message(response))
         if not response.content:
