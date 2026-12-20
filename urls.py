@@ -15,6 +15,11 @@ from core.ai_console.views import (
     ai_console_upload_draft,
     ai_console_wake,
 )
+from nextcloud_app.mcp_guard_views import (
+    evaluate_mcp_write,
+    onlyoffice_lock_status,
+    record_mcp_audit,
+)
 from core.row_order import row_order_save
 from users_app.views import register_view, verify_view, resend_code_view
 
@@ -31,6 +36,21 @@ urlpatterns = [
     path("ai-console/wake/", ai_console_wake, name="ai_console_wake"),
     path("ai-console/drafts/upload/", ai_console_upload_draft, name="ai_console_upload_draft"),
     path("_internal/ai-console/auth/", ai_console_auth_check, name="ai_console_auth_check"),
+    path(
+        "_internal/nextcloud-mcp/onlyoffice-lock/",
+        onlyoffice_lock_status,
+        name="nextcloud_mcp_onlyoffice_lock",
+    ),
+    path(
+        "_internal/nextcloud-mcp/evaluate/",
+        evaluate_mcp_write,
+        name="nextcloud_mcp_evaluate",
+    ),
+    path(
+        "_internal/nextcloud-mcp/audit/",
+        record_mcp_audit,
+        name="nextcloud_mcp_audit",
+    ),
     path("_auth/handoff", ai_console_handoff, name="ai_console_handoff"),
     path("_auth/handoff/", ai_console_handoff),
     path("core/row-order/<slug:key>/", row_order_save, name="row_order_save"),

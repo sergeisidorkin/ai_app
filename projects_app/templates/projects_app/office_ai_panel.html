@@ -1,0 +1,58 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Проект</title>
+  <style>
+    :root { color-scheme: light; }
+    html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, sans-serif; background: #f6f7f9; color: #1b1f24; }
+    .panel { display: flex; flex-direction: column; height: 100%; }
+    header, footer { padding: 10px 12px; background: #fff; border-bottom: 1px solid #e3e6ea; }
+    footer { border-bottom: 0; border-top: 1px solid #e3e6ea; }
+    h1 { margin: 0 0 6px; font-size: 16px; }
+    .status { color: #5b6570; min-height: 1.4em; }
+    .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    button { border: 1px solid #c9d0d8; background: #fff; border-radius: 6px; padding: 6px 8px; cursor: pointer; }
+    button.primary { background: #1f6feb; color: #fff; border-color: #1f6feb; }
+    #log { flex: 1; overflow: auto; padding: 12px; white-space: pre-wrap; }
+    .msg { background: #fff; border: 1px solid #e3e6ea; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+    .msg.user { background: #eef4ff; }
+    textarea { width: 100%; min-height: 72px; box-sizing: border-box; resize: vertical; }
+    .row { display: flex; gap: 8px; margin-top: 8px; }
+    a { color: #1f6feb; }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <header>
+      <h1>Проект</h1>
+      <div class="status" id="status">Подключите панель и откройте документ проекта.</div>
+      <div class="presets">
+        <button type="button" data-preset="shorten">Сократить</button>
+        <button type="button" data-preset="check_source">Сверить с исходными данными</button>
+        <button type="button" data-preset="check_numbers">Сверить цифры</button>
+        <button type="button" data-preset="translate">Перевести</button>
+      </div>
+    </header>
+    <div id="log"></div>
+    <footer>
+      <textarea id="prompt" placeholder="Вопрос по открытому документу"></textarea>
+      <div class="row">
+        <button type="button" class="primary" id="send">Отправить</button>
+        <button type="button" id="cancel">Стоп</button>
+        <button type="button" id="connect">Подключить</button>
+      </div>
+      <div class="row">
+        <button type="button" id="review">Вставить с рецензированием</button>
+        <button type="button" id="replace">Заменить выделение</button>
+        <button type="button" id="insert">Вставить ниже</button>
+      </div>
+      <p><a id="console-link" href="{{ console_url|default:'#' }}" target="_blank" rel="noopener">Открыть этот же чат в полной консоли</a></p>
+    </footer>
+  </div>
+  {{ plugin_origins|json_script:"office-ai-origins" }}
+  <script src="{% static 'projects_app/office_ai_panel.js' %}"></script>
+</body>
+</html>

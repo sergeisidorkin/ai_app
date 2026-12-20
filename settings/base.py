@@ -219,6 +219,10 @@ ENFORCE_LOGIN_EXEMPT = (
     # Страница /office/dsh/bootstrap/ остаётся за логином.
     "/office/dsh/resolve/",
     "/office/dsh/turns/",
+    "/office/ai/resolve/",
+    "/office/ai/heartbeat/",
+    "/office/ai/turns/",
+    "/office/ai/stream/",
     "/gdrive/",
     "/onedrive/",
     "/yadisk/",
@@ -258,6 +262,7 @@ ENFORCE_LOGIN_EXEMPT = (
     "/o/.well-known/",
     # nginx auth_request and the one-time ticket land here without a Django session.
     "/_internal/ai-console/auth/",
+    "/_internal/nextcloud-mcp/",
     "/_auth/handoff",
     "/_auth/handoff/",
 )
@@ -512,6 +517,8 @@ AI_CONSOLE_INTERNAL_HEADER = env("AI_CONSOLE_INTERNAL_HEADER", default="X-Ai-Con
 AI_CONSOLE_INTERNAL_HEADER_VALUE = env("AI_CONSOLE_INTERNAL_HEADER_VALUE", default="1")
 AI_CONSOLE_AUTO_PROVISION_STAFF = env.bool("AI_CONSOLE_AUTO_PROVISION_STAFF", default=False)
 AI_CONSOLE_DRAFTS_NEXTCLOUD_ROOT = env("AI_CONSOLE_DRAFTS_NEXTCLOUD_ROOT", default="99_AI_Черновики")
+MCP_GUARD_INTERNAL_TOKEN = env("MCP_GUARD_INTERNAL_TOKEN", default="")
+ONLYOFFICE_OPEN_DOCUMENT_TTL = env.int("ONLYOFFICE_OPEN_DOCUMENT_TTL", default=15 * 60)
 CONSOLE_MODELS_INVENTORY = env("CONSOLE_MODELS_INVENTORY", default="/opt/litellm/model-inventory.json")
 CONSOLE_MODELS_SEED = env(
     "CONSOLE_MODELS_SEED",
@@ -563,6 +570,10 @@ OFFICE_DSH_ENV_FILE = env(
     default="/home/sergei/ai_appdir/env/prod.env",
 )
 OFFICE_DSH_CONTAINER_MOUNT_ROOT = env("OFFICE_DSH_CONTAINER_MOUNT_ROOT", default="/mnt/dsh-projects")
+OFFICE_DSH_ENABLED = env.bool("OFFICE_DSH_ENABLED", default=True)
+OFFICE_AI_OPENCODE_ENABLED = env.bool("OFFICE_AI_OPENCODE_ENABLED", default=True)
+OFFICE_AI_USERS_ROOT = env("OFFICE_AI_USERS_ROOT", default="")
+OFFICE_AI_OPENCODE_BASE = env("OFFICE_AI_OPENCODE_BASE", default="")
 DSH_SORT_LOCAL_ROOTS = tuple(
     root
     for root in env.list("DSH_SORT_LOCAL_ROOTS", default=[])

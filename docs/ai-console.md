@@ -73,3 +73,8 @@ Do not paste keys into chat.
 PR-4 adds Django Admin and `check_ai_console`. Deploy is enough; there
 is no extra one-time server step. After deploy, enable the pilot group
 in Django Admin.
+
+Phase 2 file access through Nextcloud MCP is documented in
+`docs/nextcloud-mcp.md`. The OnlyOffice OpenCode bridge and the thin
+plugin are documented in `docs/office-ai.md`. Project mounts for personal
+consoles stay read-only.

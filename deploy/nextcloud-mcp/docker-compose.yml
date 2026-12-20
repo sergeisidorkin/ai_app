@@ -1,0 +1,108 @@
+# Unmodified upstream Nextcloud MCP plus the thin ai_app guard.
+# Secrets stay in nextcloud-mcp.env. OpenCode containers reach only the guard.
+
+services:
+  nextcloud-mcp:
+    image: ${NEXTCLOUD_MCP_IMAGE:-ghcr.io/cbcoutinho/nextcloud-mcp-server:v0.272.4}
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    env_file:
+      - nextcloud-mcp.env
+    command: ["--transport", "streamable-http", "--oauth", "--enable-app", "webdav"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ${ROOT:-/opt/nextcloud-mcp}/data:/app/data
+    ports:
+      # Browser Login Flow / OAuth callback only. OpenCode must not use this port.
+      - "127.0.0.1:${NEXTCLOUD_MCP_PORT:-4051}:8000"
+    networks:
+      nextcloud_mcp_internal:
+        aliases:
+          - nextcloud-mcp
+      nextcloud_mcp_egress:
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python -c "import socket; s=socket.create_connection(('127.0.0.1',8000),3); s.close()"
+      interval: 30s
+      timeout: 8s
+      retries: 8
+      start_period: 40s
+
+  nextcloud-mcp-guard:
+    build:
+      context: ./guard
+      dockerfile: Dockerfile
+    image: imc-nextcloud-mcp-guard:local
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    env_file:
+      - nextcloud-mcp.env
+    environment:
+      MCP_GUARD_LISTEN_HOST: 0.0.0.0
+      MCP_GUARD_LISTEN_PORT: 4050
+      MCP_GUARD_UPSTREAM_URL: http://nextcloud-mcp:8000
+      DJANGO_INTERNAL_URL: unix:///run/ai_app/ai_app.sock
+      DJANGO_INTERNAL_HOST: localhost
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /run/ai_app:/run/ai_app:ro
+    group_add:
+      - "${AI_APP_SOCK_GID:-33}"
+    ports:
+      - "127.0.0.1:${NEXTCLOUD_MCP_GUARD_PORT:-4050}:4050"
+    networks:
+      nextcloud_mcp_internal:
+      nextcloud_mcp_host:
+      opencode_llm:
+        aliases:
+          - nextcloud-mcp-guard
+    depends_on:
+      nextcloud-mcp:
+        condition: service_started
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777
+    pids_limit: 128
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - import urllib.request; urllib.request.urlopen("http://127.0.0.1:4050/health")
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 10s
+
+networks:
+  nextcloud_mcp_internal:
+    name: nextcloud-mcp_internal
+    internal: true
+  nextcloud_mcp_egress:
+    name: nextcloud-mcp_egress
+  nextcloud_mcp_host:
+    name: nextcloud-mcp_host
+  opencode_llm:
+    name: opencode-llm
+    internal: true
+    external: true

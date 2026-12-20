@@ -7,33 +7,12 @@
   <script type="text/javascript" src="./../v1/plugins-ui.js"></script>
   <link rel="stylesheet" href="./../v1/plugins.css" />
   <style>
-    html, body { margin: 0; height: 100%; background: #fff; color: #222; font: 13px/1.4 sans-serif; }
-    main { box-sizing: border-box; height: 100%; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-    textarea { flex: 1; min-height: 72px; resize: none; width: 100%; box-sizing: border-box; }
-    .row { display: flex; flex-wrap: wrap; gap: 6px; }
-    button { font: inherit; }
-    #status { white-space: pre-wrap; max-height: 40%; overflow: auto; }
+    html, body { margin: 0; height: 100%; background: #fff; }
+    iframe { border: 0; width: 100%; height: 100%; display: block; }
   </style>
 </head>
 <body>
-<main>
-  <div class="row">
-    <button type="button" id="connect">Подключить</button>
-    <button type="button" id="shorten">Сократить</button>
-    <button type="button" id="summarize">Кратко</button>
-    <button type="button" id="translate">Перевести</button>
-  </div>
-  <textarea id="prompt" placeholder="Вопрос по выделению и файлам этого пространства"></textarea>
-  <div class="row">
-    <button type="button" id="send">Отправить</button>
-    <button type="button" id="cancel" disabled>Отменить</button>
-  </div>
-  <div id="status"></div>
-  <div class="row">
-    <button type="button" id="replace" disabled>Заменить выделение</button>
-    <button type="button" id="insert" disabled>Вставить ниже</button>
-  </div>
-</main>
-<script src="scripts/panel.js?v=20261213"></script>
+<iframe id="panel" title="Проект"></iframe>
+<script src="scripts/panel.js?v=20261220"></script>
 </body>
 </html>

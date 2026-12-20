@@ -1,5 +1,5 @@
 from django.urls import path
-from . import office_dsh_views, views
+from . import office_ai_views, office_dsh_views, views
 
 urlpatterns = [
     path("projects/partial/", views.projects_partial, name="projects_partial"),
@@ -162,4 +162,16 @@ urlpatterns = [
         office_dsh_views.office_dsh_cancel,
         name="office_dsh_cancel",
     ),
+    path("office/ai/bootstrap/", office_ai_views.office_ai_bootstrap, name="office_ai_bootstrap"),
+    path("office/ai/resolve/", office_ai_views.office_ai_resolve, name="office_ai_resolve"),
+    path("office/ai/heartbeat/", office_ai_views.office_ai_heartbeat, name="office_ai_heartbeat"),
+    path("office/ai/turns/", office_ai_views.office_ai_start, name="office_ai_start"),
+    path("office/ai/stream/<uuid:turn_id>/", office_ai_views.office_ai_stream, name="office_ai_stream"),
+    path(
+        "office/ai/turns/<uuid:turn_id>/cancel/",
+        office_ai_views.office_ai_cancel,
+        name="office_ai_cancel",
+    ),
+    path("office/ai/panel-ui/", office_ai_views.office_ai_panel_ui, name="office_ai_panel_ui"),
+    path("office/ai-panel-ui/", office_ai_views.office_ai_panel_ui, name="office_ai_panel_ui_alias"),
 ]

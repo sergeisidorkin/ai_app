@@ -15,6 +15,7 @@ DRY_RUN="${OPENCODE_CTL_DRY_RUN:-0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FILES_PY="$SCRIPT_DIR/write-user-files.py"
 DRAFT_PY="$SCRIPT_DIR/read-draft.py"
+LIVE_PY="$SCRIPT_DIR/write-live-context.py"
 
 log() { printf '%s\n' "$*" >&2; }
 fail() { log "$*"; exit 1; }
@@ -30,6 +31,7 @@ usage:
   opencode-ctl.sh reap-idle [max_idle_sec]
   opencode-ctl.sh list-drafts <user_id>
   opencode-ctl.sh read-draft <user_id> <name>
+  opencode-ctl.sh write-live-context <user_id> <file_key>
 EOF
   exit 2
 }
@@ -51,6 +53,10 @@ valid_slot() {
 
 valid_idle() {
   [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || fail "max_idle_sec must be a positive integer"
+}
+
+valid_file_key() {
+  [[ "${1:-}" =~ ^[0-9a-f]{64}$ ]] || fail "file_key must be 64 hex characters"
 }
 
 valid_draft_name() {
@@ -235,6 +241,7 @@ start_container() {
   local -a mounts=()
   while IFS=$'\t' read -r project_id bind_name; do
     [[ -n "$project_id" ]] || continue
+    # Personal consoles never bind a project read-write. Writes go through MCP.
     mounts+=(-v "$ROOT_DIR/project-mounts-ro/${project_id}:/projects/${bind_name}:ro")
   done < <(python3 - "$descriptor" <<'PY'
 import json, re, sys
@@ -541,6 +548,21 @@ cmd_read_draft() {
   python3 "$DRAFT_PY" "$drafts" "$2"
 }
 
+cmd_write_live_context() {
+  [[ $# -eq 2 ]] || usage
+  valid_user_id "$1"
+  valid_file_key "$2"
+  require_root_unless_dry
+  local live
+  live="$(user_dir "$1")/live-context"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    printf 'WRITE_LIVE_CONTEXT=%s\n' "$live/$2.md"
+    return 0
+  fi
+  [[ -f "$LIVE_PY" ]] || fail "write-live-context.py is missing"
+  python3 "$LIVE_PY" "$live" "$2"
+}
+
 cmd_reap_idle() {
   local max_idle="${1:-2700}"
   [[ $# -le 1 ]] || usage
@@ -583,5 +605,6 @@ case "$command_name" in
   reap-idle) cmd_reap_idle "$@" ;;
   list-drafts) cmd_list_drafts "$@" ;;
   read-draft) cmd_read_draft "$@" ;;
+  write-live-context) cmd_write_live_context "$@" ;;
   *) usage ;;
 esac

@@ -2650,3 +2650,4 @@ class ContractProjectTargetFolder(models.Model):
 
 
 from projects_app.office_dsh_models import OfficeDshChat, OfficeDshTurn  # noqa: E402,F401
+from projects_app.office_ai_models import OfficeAiChat, OfficeAiTurn  # noqa: E402,F401

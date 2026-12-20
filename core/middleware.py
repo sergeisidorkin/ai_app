@@ -105,11 +105,12 @@ class PolicyObservabilityMiddleware:
 
 
 def _office_plugin_popup(request) -> bool:
-    if (request.path or "").startswith("/office/dsh/bootstrap"):
+    path = request.path or ""
+    if path.startswith("/office/dsh/bootstrap") or path.startswith("/office/ai/bootstrap"):
         return True
     # Адрес возврата есть и в ссылке, и в теле формы входа.
     next_url = request.POST.get("next") or request.GET.get("next") or ""
-    return next_url.startswith("/office/dsh/bootstrap")
+    return next_url.startswith("/office/dsh/bootstrap") or next_url.startswith("/office/ai/bootstrap")
 
 
 def _keep_plugin_opener(request, response):

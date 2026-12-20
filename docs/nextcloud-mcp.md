@@ -1,0 +1,79 @@
+# Nextcloud MCP and OnlyOffice write guard
+
+Phase 2 file access for personal OpenCode consoles.
+`/opt/dsh` stays the shared report-check backend and is not modified.
+
+The stack uses the unmodified upstream image
+`ghcr.io/cbcoutinho/nextcloud-mcp-server:v0.272.4` with
+`--oauth --enable-app webdav` and `MCP_DEPLOYMENT_MODE=login_flow`.
+Business rules live in the separate `nextcloud-mcp-guard` container.
+
+## Layout
+
+```text
+/opt/nextcloud-mcp/
+  docker-compose.yml
+  nextcloud-mcp.env          # manual, chmod 600 root:root
+  sync-nextcloud-mcp.sh
+  healthcheck.sh
+  guard/Dockerfile
+  guard/app.py
+  data/                      # tokens.db, encrypted Login Flow app passwords
+```
+
+OpenCode containers call only `http://nextcloud-mcp-guard:4050/mcp`.
+The upstream server is published on `127.0.0.1:4051` for the browser
+OAuth / Login Flow callback. Direct MCP access from a console to
+`nextcloud-mcp` is closed by Docker networks.
+
+The guard proxies read tools. Mutating tools ask Django:
+
+- delete is denied
+- a write, edit, move, copy, or restore of a file recorded as open in
+  OnlyOffice is blocked with an instruction to use the plugin or a draft
+- every mutating call is written to `ProjectAiFileAuditLog`
+
+The existing OnlyOffice panel records an open file when
+`/office/dsh/resolve/` succeeds, and refreshes that lock while the panel
+session is used. `/office/ai/resolve/` uses the same resolver and
+registry.
+
+OpenCode V2 `permissions` in `deploy/opencode/opencode.json.template`
+allow WebDAV reads, ask before overwrite or move, and deny `delete*`.
+
+## What Deploy installs
+
+After merge to `main`, Deploy:
+
+- runs Django migrations, including `ProjectAiFileAuditLog`
+- copies `deploy/nextcloud-mcp` with `sync-nextcloud-mcp.sh`
+- rebuilds `imc-nextcloud-mcp-guard:local` when the checksum changes
+- starts the stack only when `nextcloud-mcp.env` already exists
+- does not write secrets and does not reload nginx
+
+Changing `opencode.json.template` also rebuilds `imc-opencode` on the
+next Deploy. Running user containers keep the previous config until they
+are recreated.
+
+## One-time manual server steps
+
+These are not secret values and do not need a second deploy path.
+Do not paste keys into chat.
+
+1. Register a static OIDC client for the MCP server in Nextcloud
+   (Administration → OpenID Connect). Do not rely on dynamic client
+   registration.
+2. Create `/opt/nextcloud-mcp/nextcloud-mcp.env` from
+   `nextcloud-mcp.env.example`. Fill `NEXTCLOUD_OIDC_CLIENT_ID`,
+   `NEXTCLOUD_OIDC_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`,
+   `NEXTCLOUD_HOST`, and `MCP_GUARD_INTERNAL_TOKEN`.
+3. Add the same `MCP_GUARD_INTERNAL_TOKEN` to gunicorn `prod.env`.
+   See `deploy/nextcloud-mcp/prod.env.nextcloud-mcp.example`.
+4. Install the OAuth callback route from `nginx-mcp.example.conf` and
+   reload nginx once.
+5. Confirm the guard container can read `/run/ai_app/ai_app.sock`
+   (example gunicorn unit uses group `www-data`).
+6. Start the stack once if Deploy synced files before the env existed:
+   `docker compose --env-file nextcloud-mcp.env up -d --build`.
+7. Each pilot user completes Login Flow v2 once from the console so
+   Nextcloud stores a personal app password.

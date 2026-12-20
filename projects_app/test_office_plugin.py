@@ -1,0 +1,86 @@
+import json
+from pathlib import Path
+
+from django.contrib.auth.models import User
+from django.test import SimpleTestCase, TestCase, override_settings
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PLUGIN = ROOT / "onlyoffice" / "ai-panel"
+PANEL_JS = PLUGIN / "scripts" / "panel.js"
+IFRAME_JS = ROOT / "projects_app" / "static" / "projects_app" / "office_ai_panel.js"
+INSTALL = ROOT / "deploy" / "onlyoffice" / "install-plugins.sh"
+MOUNT_RO = ROOT / "deploy" / "opencode" / "mount-project-ro.sh"
+CTL = ROOT / "deploy" / "opencode" / "opencode-ctl.sh"
+DSH_MOUNT = ROOT / "deploy" / "dsh" / "mount-project-webdav.sh"
+
+
+class OfficePluginBridgeTests(SimpleTestCase):
+    def test_plugin_is_a_thin_iframe_bridge(self):
+        html = (PLUGIN / "index.html").read_text(encoding="utf-8")
+        script = PANEL_JS.read_text(encoding="utf-8")
+        config = json.loads((PLUGIN / "config.json").read_text(encoding="utf-8"))
+        self.assertIn('id="panel"', html)
+        self.assertNotIn('id="prompt"', html)
+        self.assertIn("/office/ai-panel-ui/", script)
+        self.assertIn("capture-context", script)
+        self.assertIn("GetSelectedText", script)
+        self.assertIn("GetAllHeadingParagraphs", script)
+        self.assertIn("ConvertDocument", script)
+        self.assertIn("GetAllParagraphs", script)
+        self.assertIn("apply-edit", script)
+        self.assertIn("SetAssistantTrackRevisions", script)
+        self.assertIn("InsertContent", script)
+        self.assertIn("PasteText", script)
+        self.assertNotEqual(config["guid"], "asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}")
+
+    def test_post_message_origin_checks(self):
+        plugin = PANEL_JS.read_text(encoding="utf-8")
+        iframe = IFRAME_JS.read_text(encoding="utf-8")
+        self.assertIn("function allowedOrigin(origin)", plugin)
+        self.assertIn("return origin === BRIDGE;", plugin)
+        self.assertIn("if (!allowedOrigin(event.origin)) return;", plugin)
+        self.assertIn('target.postMessage(payload, BRIDGE);', plugin)
+        self.assertNotIn('postMessage(payload, "*")', plugin)
+        self.assertIn("function allowedOrigin(origin)", iframe)
+        self.assertIn("/office/ai/heartbeat/", iframe)
+        self.assertIn("if (!allowedOrigin(event.origin)) return;", iframe)
+        self.assertIn("window.parent.postMessage(payload, origin);", iframe)
+        self.assertNotIn('postMessage(payload, "*")', iframe)
+        self.assertNotIn('postMessage({ type: "office-ai-capture-context" }, "*")', iframe)
+
+    def test_install_plugins_packages_the_panel_and_drops_the_old_guid(self):
+        script = INSTALL.read_text(encoding="utf-8")
+        self.assertIn('for src in "$REPO_DIR"/onlyoffice/*/;', script)
+        self.assertIn("gzip -c -n", script)
+        self.assertIn("scripts/*.js", script)
+        self.assertIn("asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}", script)
+        self.assertIn("sdkjs-plugins/$OLD_PROJECT_GUID", script)
+        self.assertTrue((PLUGIN / "config.json").is_file())
+        self.assertTrue(PANEL_JS.is_file())
+
+    def test_personal_consoles_keep_read_only_davfs_and_dsh_mount_is_unchanged(self):
+        mount = MOUNT_RO.read_text(encoding="utf-8")
+        ctl = CTL.read_text(encoding="utf-8")
+        dsh = DSH_MOUNT.read_text(encoding="utf-8")
+        self.assertIn(",ro,uid=1000,gid=1000,dir_mode=550,file_mode=440", mount)
+        self.assertIn("remount,ro", mount)
+        self.assertIn(':/projects/${bind_name}:ro"', ctl)
+        self.assertNotIn("mount-project-webdav.sh", ctl)
+        self.assertNotIn(",ro,uid=1000", dsh)
+        self.assertIn("dir_mode=750,file_mode=640", dsh)
+
+
+@override_settings(OFFICE_DSH_PLUGIN_ORIGINS=["https://office.imcmontanai.ru"])
+class OfficePluginPanelCspTests(TestCase):
+    def test_panel_ui_csp_allows_only_known_plugin_origins(self):
+        staff = User.objects.create_user("plugin-staff", password="secret", is_staff=True)
+        self.client.force_login(staff)
+        page = self.client.get("/office/ai-panel-ui/")
+        self.assertEqual(page.status_code, 200)
+        csp = page["Content-Security-Policy"]
+        self.assertIn("frame-ancestors", csp)
+        self.assertIn("'self'", csp)
+        self.assertIn("https://office.imcmontanai.ru", csp)
+        self.assertNotIn("*", csp)
+        self.assertContains(page, "Вставить с рецензированием")

@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="${ROOT_DIR:-/opt/nextcloud-mcp}"
+ENV_FILE="${ENV_FILE:-$ROOT_DIR/nextcloud-mcp.env}"
+WAIT_TIMEOUT_SECONDS="${WAIT_TIMEOUT_SECONDS:-180}"
+POLL_INTERVAL_SECONDS="${POLL_INTERVAL_SECONDS:-5}"
+
+if [[ ! -f "$ENV_FILE" ]]; then
+  echo "nextcloud-mcp-healthcheck: env file is missing" >&2
+  exit 1
+fi
+
+env_value() {
+  local key="$1"
+  python3 - "$ENV_FILE" "$key" <<'PY'
+import sys
+from pathlib import Path
+
+for raw_line in Path(sys.argv[1]).read_text().splitlines():
+    line = raw_line.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    name, value = line.split("=", 1)
+    if name.strip() == sys.argv[2]:
+        print(value.strip())
+        break
+PY
+}
+
+guard_port="$(env_value NEXTCLOUD_MCP_GUARD_PORT)"
+guard_port="${guard_port:-4050}"
+mcp_port="$(env_value NEXTCLOUD_MCP_PORT)"
+mcp_port="${mcp_port:-4051}"
+
+deadline=$((SECONDS + WAIT_TIMEOUT_SECONDS))
+while (( SECONDS < deadline )); do
+  if curl -fsS --max-time 3 "http://127.0.0.1:${guard_port}/health" >/dev/null 2>&1; then
+    code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:${mcp_port}/mcp" || true)"
+    if [[ "$code" != "000" && -n "$code" ]]; then
+      echo "nextcloud-mcp-healthcheck: ok"
+      exit 0
+    fi
+  fi
+  sleep "$POLL_INTERVAL_SECONDS"
+done
+
+echo "nextcloud-mcp-healthcheck: guard or upstream did not become ready" >&2
+exit 1

@@ -95,6 +95,14 @@ def list_drafts(user_id: int) -> list[str]:
     return [str(item) for item in body if str(item).strip()]
 
 
+def write_live_context(user_id: int, file_key: str, text: str) -> None:
+    run_ctl(
+        ["write-live-context", str(int(user_id)), str(file_key)],
+        stdin=text or "",
+        timeout=15,
+    )
+
+
 def read_draft(user_id: int, name: str) -> bytes:
     script_args = ["read-draft", str(int(user_id)), str(name)]
     timeout = 30

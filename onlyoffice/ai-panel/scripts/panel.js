@@ -1,14 +1,25 @@
 (function () {
-  // Локальный Document Server на 127.0.0.1 ходит в локальное приложение.
-  // Боевой редактор остаётся на сайте.
+  // Thin OnlyOffice bridge. Chat UI lives in the Django iframe.
+  // Local Document Server talks to the local app; production stays on the site.
   var BRIDGE = (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
     ? "http://127.0.0.1:8000"
     : "https://imcmontanai.ru";
-  var state = { userToken: "", documentToken: "", turnId: "", answer: "", timer: 0 };
+  var PANEL = BRIDGE + "/office/ai-panel-ui/";
 
-  function byId(id) { return document.getElementById(id); }
+  function allowedOrigin(origin) {
+    return origin === BRIDGE;
+  }
 
-  function setStatus(text) { byId("status").textContent = text || ""; }
+  function frameWindow() {
+    var frame = document.getElementById("panel");
+    return frame && frame.contentWindow;
+  }
+
+  function postToPanel(payload) {
+    var target = frameWindow();
+    if (!target) return;
+    target.postMessage(payload, BRIDGE);
+  }
 
   function documentUrls() {
     var info = (window.Asc && window.Asc.plugin && window.Asc.plugin.info) || {};
@@ -20,181 +31,170 @@
     return urls;
   }
 
-  function api(path, options) {
-    var headers = { "Content-Type": "application/json" };
-    if (options.token) headers.Authorization = "Bearer " + options.token;
-    return fetch(BRIDGE + path, {
-      method: options.method || "POST",
-      headers: headers,
-      credentials: "omit",
-      body: options.body ? JSON.stringify(options.body) : undefined
-    }).then(function (response) {
-      return response.json().then(function (payload) {
-        payload.httpStatus = response.status;
-        return payload;
-      });
-    });
-  }
-
-  function connect() {
-    var origin = window.location.origin;
-    // Без размеров это обычная вкладка: у всплывающего окна браузер прячет кнопку закрытия.
-    var popup = window.open(
-      BRIDGE + "/office/dsh/bootstrap/?origin=" + encodeURIComponent(origin),
-      "office-dsh-connect"
-    );
-    if (!popup) setStatus("Браузер заблокировал окно входа.");
-  }
-
-  window.addEventListener("message", function (event) {
-    if (event.origin !== BRIDGE) return;
-    var data = event.data || {};
-    if (data.type !== "office-dsh-user" || !data.token) return;
-    state.userToken = data.token;
-    setStatus("Вход выполнен. Можно отправлять вопрос.");
-  });
-
-  function resolveDocument() {
-    return api("/office/dsh/resolve/", {
-      token: state.userToken,
-      body: { document_urls: documentUrls() }
-    }).then(function (payload) {
-      if (!payload.ok) throw new Error(payload.error || "Документ не привязан к пространству.");
-      state.documentToken = payload.document_token;
-      return payload;
-    });
-  }
-
-  function selectedText() {
+  function execute(method, args) {
     return new Promise(function (resolve) {
       if (!window.Asc || !window.Asc.plugin || !window.Asc.plugin.executeMethod) {
         resolve("");
         return;
       }
-      window.Asc.plugin.executeMethod(
-        "GetSelectedText",
-        [{ Numbering: false, Math: false, TableCellSeparator: "\n", ParaSeparator: "\n", TabSymbol: "\t" }],
-        function (text) { resolve(text || ""); }
-      );
+      window.Asc.plugin.executeMethod(method, args || [], function (value) {
+        resolve(value == null ? "" : value);
+      });
     });
   }
 
-  function poll() {
-    if (!state.turnId) return;
-    api("/office/dsh/turns/" + state.turnId + "/", { method: "GET", token: state.documentToken })
-      .then(function (payload) {
-        if (!payload.ok) {
-          stopPoll();
-          setBusy(false);
-          setStatus(payload.error || "Ошибка запроса.");
-          return;
-        }
-        state.answer = payload.answer || "";
-        if (payload.status === "running") {
-          setStatus(state.answer || "Идёт поиск по файлам пространства…");
-          return;
-        }
-        stopPoll();
-        byId("cancel").disabled = true;
-        setBusy(false);
-        var ready = payload.status === "done" && state.answer;
-        byId("replace").disabled = !ready;
-        byId("insert").disabled = !ready;
-        if (payload.status === "error") setStatus(payload.error || "Ошибка сессии.");
-        else if (payload.status === "cancelled") setStatus("Запрос отменён.\n" + state.answer);
-        else setStatus(state.answer);
-      })
-      .catch(function (error) {
-        stopPoll();
-        setBusy(false);
-        setStatus(error.message || "Нет ответа от приложения.");
-      });
-  }
-
-  function stopPoll() {
-    if (state.timer) window.clearInterval(state.timer);
-    state.timer = 0;
-  }
-
-  function setBusy(busy) {
-    ["send", "shorten", "summarize", "translate"].forEach(function (id) {
-      byId(id).disabled = busy;
-    });
-  }
-
-  function send(preset) {
-    if (!state.userToken) {
-      setStatus("Сначала нажмите «Подключить» и войдите как сотрудник.");
-      return;
-    }
-    setBusy(true);
-    selectedText().then(function (selection) {
-      return resolveDocument().then(function () {
-        return api("/office/dsh/turns/", {
-          token: state.documentToken,
-          body: { prompt: byId("prompt").value, selection: selection, preset: preset || "" }
-        });
-      });
-    }).then(function (payload) {
-      if (!payload.ok) {
-        setBusy(false);
-        setStatus(payload.error || "Запрос не принят.");
+  function callOffice(fn) {
+    return new Promise(function (resolve) {
+      if (!window.Asc || !window.Asc.plugin || !window.Asc.plugin.callCommand) {
+        resolve("");
         return;
       }
-      state.turnId = payload.turn_id;
-      state.answer = "";
-      byId("cancel").disabled = false;
-      byId("replace").disabled = true;
-      byId("insert").disabled = true;
-      setStatus("Запрос отправлен.");
-      stopPoll();
-      state.timer = window.setInterval(poll, 2000);
-      poll();
-    }).catch(function (error) {
-      setBusy(false);
-      setStatus(error.message || "Запрос не отправлен.");
+      window.Asc.plugin.callCommand(fn, false, false, function (value) {
+        resolve(value == null ? "" : value);
+      });
     });
   }
 
-  function cancel() {
-    if (!state.turnId) return;
-    api("/office/dsh/turns/" + state.turnId + "/cancel/", { token: state.documentToken })
-      .then(function (payload) {
-        stopPoll();
-        byId("cancel").disabled = true;
-        setStatus((payload && payload.error) || "Запрос отменён.");
-      });
+  function paragraphFallback() {
+    return callOffice(function () {
+      var doc = Api.GetDocument();
+      var lines = [];
+      var paragraphs = doc.GetAllParagraphs ? doc.GetAllParagraphs() : [];
+      for (var i = 0; i < paragraphs.length; i++) {
+        lines.push(paragraphs[i].GetText ? paragraphs[i].GetText() : "");
+      }
+      var tables = doc.GetAllTables ? doc.GetAllTables() : [];
+      for (var t = 0; t < tables.length; t++) {
+        var table = tables[t];
+        var rows = table.GetRowsCount ? table.GetRowsCount() : 0;
+        for (var r = 0; r < rows; r++) {
+          var cells = [];
+          var cols = table.GetRow(r).GetCellsCount ? table.GetRow(r).GetCellsCount() : 0;
+          for (var c = 0; c < cols; c++) {
+            var cell = table.GetRow(r).GetCell(c);
+            var content = cell && cell.GetContent ? cell.GetContent() : null;
+            cells.push(content && content.GetText ? content.GetText() : "");
+          }
+          lines.push(cells.join("\t"));
+        }
+      }
+      return lines.join("\n");
+    });
   }
 
-  function writeAnswer(below) {
-    var text = state.answer || "";
-    if (!text || !window.Asc || !window.Asc.plugin) return;
-    if (!below) {
-      window.Asc.plugin.executeMethod("PasteText", [text]);
+  function captureContext() {
+    return Promise.all([
+      execute("GetSelectedText", [{ Numbering: false, Math: false, TableCellSeparator: "\n", ParaSeparator: "\n", TabSymbol: "\t" }]),
+      execute("GetAllHeadingParagraphs", []),
+      execute("GetCurrentParagraph", []),
+      execute("ConvertDocument", ["markdown"])
+    ]).then(function (parts) {
+      var selection = String(parts[0] || "");
+      var headings = parts[1];
+      var current = parts[2];
+      var markdown = parts[3];
+      var headingText = Array.isArray(headings)
+        ? headings.map(function (item) { return typeof item === "string" ? item : (item && item.GetText ? item.GetText() : String(item || "")); }).join("\n")
+        : String(headings || "");
+      var currentText = current && current.GetText ? current.GetText() : String(current || "");
+      var ready = Promise.resolve(String(markdown || ""));
+      if (!markdown) ready = paragraphFallback();
+      return ready.then(function (documentText) {
+        var paragraphs = String(documentText || "").split(/\n+/).filter(Boolean).length;
+        return {
+          type: "office-ai-context",
+          selection: selection,
+          headings: headingText,
+          current_paragraph: currentText,
+          document_text: String(documentText || ""),
+          paragraphs: paragraphs
+        };
+      });
+    });
+  }
+
+  function applyEdit(text, mode, selection) {
+    var body = String(text || "");
+    if (!body || !window.Asc || !window.Asc.plugin) return Promise.resolve(false);
+    var review = mode !== "replace" && mode !== "insert";
+    window.Asc.scope.aiEdit = body;
+    window.Asc.scope.aiSelection = String(selection || "");
+    var prepare = review
+      ? callOffice(function () {
+          var doc = Api.GetDocument();
+          if (doc.SetAssistantTrackRevisions) doc.SetAssistantTrackRevisions(true);
+        })
+      : Promise.resolve();
+    return prepare.then(function () {
+      if (mode === "replace") {
+        window.Asc.plugin.executeMethod("PasteText", [body]);
+        return true;
+      }
+      if (review && window.Asc.scope.aiSelection) {
+        return callOffice(function () {
+          var doc = Api.GetDocument();
+          if (doc.SearchAndReplace) {
+            doc.SearchAndReplace({ search: Asc.scope.aiSelection, replace: Asc.scope.aiEdit });
+          }
+        }).then(function () { return true; });
+      }
+      if (mode === "insert" || review) {
+        return callOffice(function () {
+          var doc = Api.GetDocument();
+          var range = doc.GetRangeBySelect();
+          if (range && range.MoveCursorToPosEnd) range.MoveCursorToPosEnd();
+          var paragraph = Api.CreateParagraph();
+          paragraph.AddText(Asc.scope.aiEdit);
+          doc.InsertContent([paragraph]);
+        }).then(function () { return true; });
+      }
+      window.Asc.plugin.executeMethod("PasteText", [body]);
+      return true;
+    });
+  }
+
+  function reply(requestId, payload) {
+    payload.request_id = requestId || "";
+    postToPanel(payload);
+  }
+
+  window.addEventListener("message", function (event) {
+    if (!allowedOrigin(event.origin)) return;
+    var data = event.data || {};
+    var command = data.type || data.command || "";
+    if (command === "get-document-urls" || command === "office-ai-ready") {
+      reply(data.request_id, { type: "office-ai-document", document_urls: documentUrls() });
       return;
     }
-    window.Asc.scope.dshInsert = text;
-    window.Asc.plugin.callCommand(function () {
-      var doc = Api.GetDocument();
-      var range = doc.GetRangeBySelect();
-      if (range && range.MoveCursorToPosEnd) range.MoveCursorToPosEnd();
-      var paragraph = Api.CreateParagraph();
-      paragraph.AddText(Asc.scope.dshInsert);
-      doc.InsertContent([paragraph]);
-    }, false);
-  }
+    if (command === "capture-context" || command === "office-ai-capture-context") {
+      captureContext().then(function (payload) {
+        reply(data.request_id, payload);
+      });
+      return;
+    }
+    if (command === "apply-edit") {
+      applyEdit(data.text, data.mode, data.selection).then(function () {
+        reply(data.request_id, { type: "office-ai-applied", ok: true });
+      });
+    }
+  });
 
-  byId("connect").addEventListener("click", connect);
-  byId("send").addEventListener("click", function () { send(""); });
-  byId("shorten").addEventListener("click", function () { send("shorten"); });
-  byId("summarize").addEventListener("click", function () { send("summarize"); });
-  byId("translate").addEventListener("click", function () { send("translate"); });
-  byId("cancel").addEventListener("click", cancel);
-  byId("replace").addEventListener("click", function () { writeAnswer(false); });
-  byId("insert").addEventListener("click", function () { writeAnswer(true); });
+  function loadPanel() {
+    var frame = document.getElementById("panel");
+    if (!frame) return;
+    frame.src = PANEL;
+    frame.addEventListener("load", function () {
+      postToPanel({ type: "office-ai-document", document_urls: documentUrls() });
+    });
+  }
 
   window.Asc = window.Asc || {};
   window.Asc.plugin = window.Asc.plugin || {};
-  window.Asc.plugin.init = function () {};
+  window.Asc.plugin.init = function () { loadPanel(); };
   window.Asc.plugin.button = function () {};
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", loadPanel);
+  } else {
+    loadPanel();
+  }
 })();

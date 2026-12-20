@@ -82,6 +82,15 @@ if [[ "$installed" -ne 1 ]]; then
   exit 1
 fi
 
+# The Project panel JS changed, so the previous GUID must leave the host and
+# the Document Server. Otherwise the service worker keeps serving the old bridge.
+OLD_PROJECT_GUID='asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}'
+if [[ "$installed_guids" != *" $OLD_PROJECT_GUID "* ]]; then
+  rm -rf "/opt/onlyoffice/plugins/$OLD_PROJECT_GUID"
+  docker exec "$CONTAINER" rm -rf "/var/www/onlyoffice/documentserver/sdkjs-plugins/$OLD_PROJECT_GUID" || true
+  echo "Removed previous OnlyOffice Project panel $OLD_PROJECT_GUID"
+fi
+
 # The community image does not ship the AI tab. The plugin is staged on the host,
 # and the editor shows the tab only when this guid is in autostart.
 AI_GUID='asc.{9DC93CDB-B576-4F0C-B55E-FCC9C48DD007}'
