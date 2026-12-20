@@ -85,6 +85,10 @@ Do not paste keys into chat.
    If the client is limited to the OpenID scopes, Nextcloud drops
    `files.read` and `files.write`, and the console never receives the
    WebDAV tools.
+   Keep `oidc.refresh_expire_time` at least 30 days
+   (`occ config:app:set oidc refresh_expire_time --value 2592000`).
+   The default refresh lifetime matches the 15-minute access token, so
+   the console otherwise asks for a new Nextcloud login after a short idle.
 2. Create `/opt/nextcloud-mcp/nextcloud-mcp.env` from
    `nextcloud-mcp.env.example`. Fill `NEXTCLOUD_OIDC_CLIENT_ID`,
    `NEXTCLOUD_OIDC_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`,
