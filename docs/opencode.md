@@ -18,10 +18,19 @@ The personal console UI and nginx `auth_request` are documented in
   read-draft.py
   mount-project-ro.sh
   opencode.json.template
+  brand-proxy.py
+  branding/
   skills/
   project-mounts-ro/<project_id>/
   users/u-<user_id>/
 ```
+
+The personal console UI is branded inside the container. `opencode serve`
+listens on `127.0.0.1:4097`, and `brand-proxy.py` publishes the branded
+UI on `4096`. The OpenCode binary stays unmodified, so a later
+`OPENCODE_VERSION` bump does not wipe the IMC Montan tab icon or the
+hidden new-session wordmark. Brand files live in `deploy/opencode/branding`.
+The tab icon is copied from `core/static/core/icons`.
 
 Containers join the internal Docker network `opencode-llm` for
 `http://litellm:4000/v1`, and the non-internal `opencode-publish`

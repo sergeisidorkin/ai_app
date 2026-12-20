@@ -2573,17 +2573,21 @@ class OpenCodeCtlValidationTests(SimpleTestCase):
             self.mount,
             self.repo_root / "deploy" / "opencode" / "sync-opencode.sh",
             self.repo_root / "deploy" / "opencode" / "opencode-publish-firewall.sh",
+            self.repo_root / "deploy" / "opencode" / "docker-entrypoint.sh",
         ):
             result = subprocess.run(["bash", "-n", str(script)], check=False, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-        helper = self.repo_root / "deploy" / "opencode" / "write-user-files.py"
-        compiled = subprocess.run(
-            [sys.executable, "-m", "py_compile", str(helper)],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(compiled.returncode, 0, compiled.stderr)
+        for helper in (
+            self.repo_root / "deploy" / "opencode" / "write-user-files.py",
+            self.repo_root / "deploy" / "opencode" / "brand-proxy.py",
+        ):
+            compiled = subprocess.run(
+                [sys.executable, "-m", "py_compile", str(helper)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
 
     def test_rejects_injected_user_slot_and_extra_args(self):
         bad_user = self._ctl(["status", "1;id"])
@@ -2696,6 +2700,13 @@ class OpenCodeCtlValidationTests(SimpleTestCase):
             self.assertTrue((dest / "write-user-files.py").is_file())
             self.assertTrue((dest / "read-draft.py").is_file())
             self.assertTrue((dest / "opencode-publish-firewall.sh").is_file())
+            self.assertTrue((dest / "brand-proxy.py").is_file())
+            self.assertTrue((dest / "branding" / "overlay.js").is_file())
+            self.assertTrue((dest / "branding" / "favicon-32.png").is_file())
+            self.assertEqual(
+                (dest / "branding" / "favicon-32.png").read_bytes(),
+                (self.repo_root / "core" / "static" / "core" / "icons" / "favicon-32x32.png").read_bytes(),
+            )
             stamp = dest / ".ai-app-opencode.sha256"
             self.assertFalse(stamp.exists())
             second = subprocess.run(

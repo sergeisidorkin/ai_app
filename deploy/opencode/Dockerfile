@@ -70,7 +70,13 @@ RUN set -eux; \
 
 COPY docker-entrypoint.sh /usr/local/bin/opencode-entrypoint
 COPY container-healthcheck.sh /usr/local/bin/opencode-container-healthcheck
-RUN chmod 0755 /usr/local/bin/opencode-entrypoint /usr/local/bin/opencode-container-healthcheck
+COPY brand-proxy.py /usr/local/bin/opencode-brand-proxy
+COPY branding /usr/local/share/opencode-brand
+RUN chmod 0755 \
+        /usr/local/bin/opencode-entrypoint \
+        /usr/local/bin/opencode-container-healthcheck \
+        /usr/local/bin/opencode-brand-proxy \
+    && chmod -R a+rX /usr/local/share/opencode-brand
 
 USER ${OPENCODE_UID}:${OPENCODE_GID}
 WORKDIR /workspace/drafts
