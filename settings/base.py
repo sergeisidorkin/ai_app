@@ -220,6 +220,7 @@ ENFORCE_LOGIN_EXEMPT = (
     "/office/dsh/resolve/",
     "/office/dsh/turns/",
     "/office/ai/resolve/",
+    "/office/ai/heartbeat/",
     "/office/ai/turns/",
     "/office/ai/stream/",
     "/gdrive/",

@@ -107,6 +107,7 @@ def start_turn(
     if not FILE_KEY.fullmatch(file_key or ""):
         raise OfficeAiError("Токен документа не содержит файл.", 401)
     refresh_onlyoffice_open(user, workspace, file_key)
+    session = client or client_for_user(user)
     relative = _relative_path(user, workspace.project_id, file_key)
     live_text = _live_snapshot(relative, selection, document_text, headings, current_paragraph)
     write_user_live_context(user.pk, file_key, live_text)
@@ -117,7 +118,6 @@ def start_turn(
         file_key=file_key,
     )
     turn = _reserve_running_turn(chat, text, selection, len(live_text))
-    session = client or client_for_user(user)
     directory = container_project_directory(workspace)
     try:
         if not chat.opencode_session_id:
@@ -126,7 +126,6 @@ def start_turn(
                 title=f"OnlyOffice {relative or file_key[:8]}",
             )
             chat.save(update_fields=["opencode_session_id", "updated_at"])
-        session.prompt(chat.opencode_session_id, text)
     except (OpenCodeClientError, AiConsoleError, OfficeAiError) as exc:
         turn.status = OfficeAiTurn.STATUS_ERROR
         turn.error = str(exc)
@@ -138,13 +137,28 @@ def start_turn(
 
 def stream_turn(turn, client=None):
     if turn.status != OfficeAiTurn.STATUS_RUNNING:
-        yield _sse({"type": "done", "status": turn.status, "answer": turn.answer, "error": turn.error})
+        yield _terminal_sse(turn)
         return
     session = client or client_for_user(turn.chat.user)
     chunks = []
+    terminal = ""
+    terminal_error = ""
+    stream = None
     try:
         yield _sse({"type": "status", "text": "Контекст открытого документа обновлён."})
-        for event in session.iter_events(turn.chat.opencode_session_id):
+        opener = getattr(session, "open_event_stream", None)
+        if callable(opener):
+            stream = opener()
+        if not turn.prompt_sent:
+            session.prompt(turn.chat.opencode_session_id, turn.prompt)
+            turn.prompt_sent = True
+            turn.save(update_fields=["prompt_sent", "updated_at"])
+        events = (
+            session.iter_events(turn.chat.opencode_session_id, stream)
+            if stream is not None
+            else session.iter_events(turn.chat.opencode_session_id)
+        )
+        for event in events:
             kind = str(event.get("type") or "")
             delta = event_text_delta(event)
             if delta:
@@ -158,6 +172,8 @@ def stream_turn(turn, client=None):
                     }
                 )
             elif kind in DONE_TYPES:
+                terminal = kind
+                terminal_error = _event_error(event)
                 break
         answer = "".join(chunks)
         if not answer:
@@ -165,6 +181,24 @@ def stream_turn(turn, client=None):
             if answer:
                 yield _sse({"type": "delta", "text": answer})
         turn.answer = answer
+        if terminal == "session.execution.failed":
+            turn.status = OfficeAiTurn.STATUS_ERROR
+            turn.error = terminal_error or "Консоль завершила запрос с ошибкой."
+            turn.save(update_fields=["answer", "status", "error", "updated_at"])
+            yield _sse({"type": "error", "status": turn.status, "error": turn.error, "answer": turn.answer})
+            return
+        if terminal == "session.execution.interrupted":
+            turn.status = OfficeAiTurn.STATUS_CANCELLED
+            turn.error = terminal_error or "Запрос прерван."
+            turn.save(update_fields=["answer", "status", "error", "updated_at"])
+            yield _sse({"type": "error", "status": turn.status, "error": turn.error, "answer": turn.answer})
+            return
+        if terminal != "session.execution.succeeded":
+            turn.status = OfficeAiTurn.STATUS_ERROR
+            turn.error = "Поток консоли завершился без успешного ответа."
+            turn.save(update_fields=["answer", "status", "error", "updated_at"])
+            yield _sse({"type": "error", "status": turn.status, "error": turn.error, "answer": turn.answer})
+            return
         turn.status = OfficeAiTurn.STATUS_DONE
         turn.save(update_fields=["answer", "status", "updated_at"])
         yield _sse({"type": "done", "status": turn.status, "answer": turn.answer})
@@ -174,6 +208,10 @@ def stream_turn(turn, client=None):
         turn.answer = "".join(chunks)
         turn.save(update_fields=["answer", "status", "error", "updated_at"])
         yield _sse({"type": "error", "error": turn.error, "answer": turn.answer})
+    finally:
+        close = getattr(stream, "close", None)
+        if close:
+            close()
 
 
 def cancel_turn(turn, client=None):
@@ -354,6 +392,33 @@ def _write_local_snapshot(root: Path, user_id: int, file_key: str, text: str) ->
     if stat.S_ISLNK(written.st_mode) or not stat.S_ISREG(written.st_mode):
         raise OfficeAiError("Каталог live-context недоступен.", 502)
     return target
+
+
+def _event_error(event: dict) -> str:
+    data = event.get("data") if isinstance(event.get("data"), dict) else {}
+    for source in (event, data):
+        for key in ("error", "message", "reason"):
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+            if isinstance(value, dict):
+                nested = value.get("message") or value.get("error") or ""
+                if isinstance(nested, str) and nested.strip():
+                    return nested.strip()
+    return ""
+
+
+def _terminal_sse(turn) -> str:
+    if turn.status == OfficeAiTurn.STATUS_DONE:
+        return _sse({"type": "done", "status": turn.status, "answer": turn.answer, "error": turn.error})
+    return _sse(
+        {
+            "type": "error",
+            "status": turn.status,
+            "answer": turn.answer,
+            "error": turn.error or "Запрос не выполнен.",
+        }
+    )
 
 
 def _sse(payload: dict) -> str:

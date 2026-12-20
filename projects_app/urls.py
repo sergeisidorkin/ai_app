@@ -164,6 +164,7 @@ urlpatterns = [
     ),
     path("office/ai/bootstrap/", office_ai_views.office_ai_bootstrap, name="office_ai_bootstrap"),
     path("office/ai/resolve/", office_ai_views.office_ai_resolve, name="office_ai_resolve"),
+    path("office/ai/heartbeat/", office_ai_views.office_ai_heartbeat, name="office_ai_heartbeat"),
     path("office/ai/turns/", office_ai_views.office_ai_start, name="office_ai_start"),
     path("office/ai/stream/<uuid:turn_id>/", office_ai_views.office_ai_stream, name="office_ai_stream"),
     path(

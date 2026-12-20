@@ -6,7 +6,9 @@
     answer: "",
     context: { selection: "", document_text: "", headings: "", current_paragraph: "", paragraphs: 0 },
     origins: [],
-    pending: {}
+    pending: {},
+    heartbeatTimer: 0,
+    ready: false
   };
 
   function byId(id) { return document.getElementById(id); }
@@ -95,6 +97,7 @@
     }).then(function (payload) {
       if (!payload.ok) throw new Error(payload.error || "Документ не распознан.");
       state.documentToken = payload.document_token;
+      startHeartbeat();
       setStatus("Документ проекта подключён.");
       return payload;
     });
@@ -120,6 +123,17 @@
       });
     }
     return pump();
+  }
+
+  function heartbeat() {
+    if (!state.documentToken) return;
+    api("/office/ai/heartbeat/", { token: state.documentToken, body: {} }).catch(function () {});
+  }
+
+  function startHeartbeat() {
+    if (state.heartbeatTimer) return;
+    heartbeat();
+    state.heartbeatTimer = window.setInterval(heartbeat, 60000);
   }
 
   function captureContext() {
@@ -163,6 +177,7 @@
         if (!payload.ok) throw new Error(payload.error || "Запрос не принят.");
         state.turnId = payload.turn_id;
         state.answer = "";
+        state.ready = false;
         addMessage(prompt || preset || "Запрос", "user");
         var answer = addMessage("");
         return fetch("/office/ai/stream/" + state.turnId + "/", {
@@ -177,11 +192,19 @@
               answer.textContent = state.answer;
             }
             if (event.type === "status") setStatus(event.text || "");
-            if (event.type === "error") setStatus(event.error || "Ошибка");
+            if (event.type === "error") {
+              state.ready = false;
+              if (event.answer) {
+                state.answer = event.answer;
+                answer.textContent = state.answer;
+              }
+              setStatus(event.error || "Ошибка");
+            }
             if (event.type === "done") {
               state.answer = event.answer || state.answer;
               answer.textContent = state.answer;
-              setStatus("Готово.");
+              state.ready = !event.status || event.status === "done";
+              setStatus(state.ready ? "Готово." : (event.error || "Ошибка"));
             }
           });
         });
@@ -192,8 +215,8 @@
   }
 
   function apply(mode) {
-    if (!state.answer) {
-      setStatus("Сначала дождитесь ответа.");
+    if (!state.ready || !state.answer) {
+      setStatus("Сначала дождитесь успешного ответа.");
       return;
     }
     askParent("apply-edit", {

@@ -1,13 +1,16 @@
 import json
 import tempfile
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from checklists_app.models import ProjectWorkspace
 from core.opencode_client import OpenCodeClient, parse_sse_data
+from nextcloud_app.models import OnlyOfficeOpenDocument
 from projects_app.models import ProjectRegistration
 from projects_app.office_ai import (
     OfficeAiError,
@@ -17,6 +20,7 @@ from projects_app.office_ai import (
     stream_turn,
     write_user_live_context,
 )
+from projects_app.office_ai_models import OfficeAiTurn
 from projects_app.office_dsh import issue_document_token, issue_user_token, resolve_document
 
 
@@ -24,6 +28,7 @@ class FakeOpenCode:
     def __init__(self, events=None, answer=""):
         self.directories = []
         self.prompts = []
+        self.calls = []
         self.interrupted = False
         self.events = events or [
             {"type": "session.text.delta", "data": {"sessionID": "ses-1", "delta": "черновик"}},
@@ -35,11 +40,20 @@ class FakeOpenCode:
         self.directories.append(directory)
         return "ses-1"
 
+    def open_event_stream(self):
+        self.calls.append("open")
+        return self
+
     def prompt(self, session_id, text):
+        self.calls.append("prompt")
         self.prompts.append((session_id, text))
 
-    def iter_events(self, session_id):
+    def iter_events(self, session_id, response=None):
+        self.calls.append("iter")
         yield from self.events
+
+    def close(self):
+        return None
 
     def latest_assistant_text(self, session_id):
         return self.answer
@@ -152,8 +166,10 @@ class OfficeAiBridgeTests(TestCase):
         self.assertEqual(len(client.directories), 1)
         self.assertTrue(client.directories[0].startswith("/projects/"))
         self.assertIn("Мост AI", client.directories[0])
-        self.assertIn("/home/opencode/live-context/" + file_key + ".md", client.prompts[0][1])
+        self.assertEqual(client.prompts, [])
         self.assertEqual(turn.chat.opencode_session_id, "ses-1")
+        "".join(stream_turn(turn, client=client))
+        self.assertIn("/home/opencode/live-context/" + file_key + ".md", client.prompts[0][1])
 
     def test_stream_emits_sse_deltas(self):
         file_key = "c" * 64
@@ -210,6 +226,130 @@ class OfficeAiBridgeTests(TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Открыть этот же чат в полной консоли")
         self.assertIn("frame-ancestors", page["Content-Security-Policy"])
+
+    def test_bootstrap_accepts_the_iframe_origin(self):
+        self.client.force_login(self.staff)
+        opened = self.client.get(
+            "/office/ai/bootstrap/",
+            {"origin": "https://imcmontanai.ru", "format": "json"},
+        )
+        self.assertEqual(opened.status_code, 200, opened.content)
+        self.assertEqual(opened.json()["origin"], "https://imcmontanai.ru")
+        self.assertTrue(opened.json()["token"])
+        denied = self.client.get(
+            "/office/ai/bootstrap/",
+            {"origin": "https://evil.example", "format": "json"},
+        )
+        self.assertEqual(denied.status_code, 403)
+
+    def test_first_turn_starts_console_before_live_snapshot(self):
+        file_key = resolve_document(
+            self.staff,
+            ["https://cloud.example/Projects/Alpha/report.docx"],
+        )["file_key"]
+        order = []
+        fake = FakeOpenCode()
+
+        def fake_client(user):
+            order.append("console")
+            return fake
+
+        real_write = write_user_live_context
+
+        def wrapped_write(*args, **kwargs):
+            order.append("write")
+            return real_write(*args, **kwargs)
+
+        with patch("projects_app.office_ai.client_for_user", side_effect=fake_client), patch(
+            "projects_app.office_ai.write_user_live_context",
+            side_effect=wrapped_write,
+        ):
+            start_turn(self.staff, self.workspace, file_key, "Вопрос", "", "", "текст")
+        self.assertEqual(order[:2], ["console", "write"])
+
+    @patch("projects_app.office_ai.client_for_user", side_effect=OfficeAiError("консоль недоступна", 503))
+    def test_console_startup_failure_does_not_leave_a_running_turn(self, _client):
+        file_key = resolve_document(
+            self.staff,
+            ["https://cloud.example/Projects/Alpha/report.docx"],
+        )["file_key"]
+        with self.assertRaises(OfficeAiError):
+            start_turn(self.staff, self.workspace, file_key, "Вопрос", "", "", "текст")
+        self.assertFalse(OfficeAiTurn.objects.filter(status=OfficeAiTurn.STATUS_RUNNING).exists())
+        retry = start_turn(
+            self.staff,
+            self.workspace,
+            file_key,
+            "Вопрос",
+            "",
+            "",
+            "текст",
+            client=FakeOpenCode(),
+        )
+        self.assertEqual(retry.status, OfficeAiTurn.STATUS_RUNNING)
+
+    def test_stream_subscribes_before_prompt(self):
+        client = FakeOpenCode()
+        turn = start_turn(
+            self.staff,
+            self.workspace,
+            "e" * 64,
+            "Сократи",
+            "",
+            "",
+            "абзац",
+            client=client,
+        )
+        self.assertEqual(client.prompts, [])
+        "".join(stream_turn(turn, client=client))
+        self.assertEqual(client.calls[:3], ["open", "prompt", "iter"])
+
+    def test_failed_execution_is_saved_as_error(self):
+        client = FakeOpenCode(
+            events=[
+                {"type": "session.text.delta", "data": {"sessionID": "ses-1", "delta": "часть"}},
+                {
+                    "type": "session.execution.failed",
+                    "data": {"sessionID": "ses-1", "error": "provider"},
+                },
+            ]
+        )
+        turn = start_turn(
+            self.staff,
+            self.workspace,
+            "f" * 64,
+            "Проверь",
+            "",
+            "",
+            "абзац",
+            client=client,
+        )
+        body = "".join(stream_turn(turn, client=client))
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, OfficeAiTurn.STATUS_ERROR)
+        self.assertEqual(turn.error, "provider")
+        self.assertIn('"type": "error"', body)
+        self.assertNotIn('"type": "done"', body)
+
+    def test_heartbeat_renews_the_open_document_lock(self):
+        resolved = resolve_document(
+            self.staff,
+            ["https://cloud.example/Projects/Alpha/report.docx"],
+        )
+        row = OnlyOfficeOpenDocument.objects.get(file_key=resolved["file_key"])
+        OnlyOfficeOpenDocument.objects.filter(pk=row.pk).update(
+            expires_at=timezone.now() + timedelta(seconds=20)
+        )
+        token = issue_document_token(self.staff, self.workspace, resolved["file_key"])
+        response = self.client.post(
+            "/office/ai/heartbeat/",
+            data="{}",
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer " + token,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        row.refresh_from_db()
+        self.assertGreater(row.expires_at, timezone.now() + timedelta(minutes=10))
 
 
 class OfficeAiFlagFallbackTests(TestCase):

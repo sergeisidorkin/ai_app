@@ -97,7 +97,7 @@ class OpenCodeClient:
             return ""
         return _message_text(rows[0])
 
-    def iter_events(self, session_id: str) -> Iterator[dict[str, Any]]:
+    def open_event_stream(self):
         query = urlencode([("types", item) for item in STREAM_TYPES])
         try:
             response = self.http.get(
@@ -110,7 +110,16 @@ class OpenCodeClient:
         except requests.RequestException as exc:
             raise OpenCodeClientError("Поток OpenCode недоступен.") from exc
         if response.status_code >= 400:
+            close = getattr(response, "close", None)
+            if close:
+                close()
             raise OpenCodeClientError("Поток OpenCode вернул ошибку.")
+        return response
+
+    def iter_events(self, session_id: str, response=None) -> Iterator[dict[str, Any]]:
+        own = response is None
+        if own:
+            response = self.open_event_stream()
         try:
             for raw in response.iter_lines(decode_unicode=True):
                 event = parse_sse_data(raw)

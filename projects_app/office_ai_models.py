@@ -45,6 +45,7 @@ class OfficeAiTurn(models.Model):
     answer = models.TextField(blank=True, default="")
     error = models.TextField(blank=True, default="")
     live_chars = models.PositiveIntegerField(default=0)
+    prompt_sent = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

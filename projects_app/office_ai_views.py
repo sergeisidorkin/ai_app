@@ -10,6 +10,7 @@ from django.shortcuts import render
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
+from nextcloud_app.mcp_guard import refresh_onlyoffice_open
 from projects_app.office_ai import (
     OfficeAiError,
     cancel_turn,
@@ -83,6 +84,16 @@ def _read_document(token):
         raise OfficeAiError(exc.message, exc.status) from exc
 
 
+def office_ai_bootstrap_origins():
+    allowed = set(getattr(settings, "OFFICE_DSH_PLUGIN_ORIGINS", []) or [])
+    for key in ("OFFICE_DSH_BRIDGE_ORIGIN", "AI_CONSOLE_APP_URL"):
+        value = str(getattr(settings, key, "") or "").strip().rstrip("/")
+        if value:
+            allowed.add(value)
+    allowed.update({"http://127.0.0.1:8000", "http://localhost:8000"})
+    return allowed
+
+
 @login_required
 @require_GET
 def office_ai_bootstrap(request):
@@ -91,8 +102,7 @@ def office_ai_bootstrap(request):
     if not staff_required(request.user):
         return _plugin_denial(request, "Плагин доступен только сотрудникам.")
     origin = (request.GET.get("origin") or "").strip()
-    allowed = set(getattr(settings, "OFFICE_DSH_PLUGIN_ORIGINS", []) or [])
-    if origin not in allowed:
+    if origin not in office_ai_bootstrap_origins():
         return _plugin_denial(request, "Источник плагина не разрешён.")
     token = issue_user_token(request.user)
     if request.GET.get("format") == "json":
@@ -176,8 +186,6 @@ def office_ai_stream(request, turn_id):
         token = _bearer(request) or (request.GET.get("token") or "")
         turn = turn_for_token(token, turn_id)
         user, workspace, file_key = _read_document(token)
-        from nextcloud_app.mcp_guard import refresh_onlyoffice_open
-
         refresh_onlyoffice_open(user, workspace, file_key)
     except OfficeAiError as exc:
         return _json_error(exc)
@@ -185,6 +193,19 @@ def office_ai_stream(request, turn_id):
     response["Cache-Control"] = "no-cache, no-transform"
     response["X-Accel-Buffering"] = "no"
     return response
+
+
+@csrf_exempt
+@require_POST
+def office_ai_heartbeat(request):
+    if not office_ai_enabled():
+        return _disabled()
+    try:
+        user, workspace, file_key = _read_document(_bearer(request))
+        refresh_onlyoffice_open(user, workspace, file_key)
+    except OfficeAiError as exc:
+        return _json_error(exc)
+    return JsonResponse({"ok": True})
 
 
 @csrf_exempt

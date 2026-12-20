@@ -18,10 +18,14 @@ document, and applies edits with track revisions.
 
 ## URLs
 
-- `/office/ai/bootstrap/` — same login popup as the DSH bridge
+- `/office/ai/bootstrap/` — same login popup as the DSH bridge; the iframe
+  origin (`https://imcmontanai.ru` or `http://127.0.0.1:8000`) is allowed
 - `/office/ai/resolve/` — document token from the existing workspace match
-- `/office/ai/turns/` — writes `live-context/<file_key>.md` and starts a prompt
-- `/office/ai/stream/<turn_id>/` — SSE proxy of OpenCode token events
+- `/office/ai/heartbeat/` — renews the OnlyOffice open-document lock
+- `/office/ai/turns/` — starts the personal console, writes
+  `live-context/<file_key>.md`, and reserves the turn
+- `/office/ai/stream/<turn_id>/` — opens the OpenCode event stream, then
+  submits the prompt and proxies token events
 - `/office/ai-panel-ui/` and `/office/ai/panel-ui/` — iframe chat UI
 
 The live snapshot is stored at

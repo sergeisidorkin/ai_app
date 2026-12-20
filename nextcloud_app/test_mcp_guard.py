@@ -1,7 +1,11 @@
 import importlib.util
+import io
 import json
 import subprocess
 import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import yaml
@@ -199,6 +203,72 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
         self.assertIsNotNone(decision)
         self.assertFalse(decision["allowed"])
         self.assertEqual(decision["status"], "denied_policy")
+
+    def test_sse_upstream_is_forwarded_before_close(self):
+        guard = _load_guard_app()
+
+        class SseUpstream(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format, *args):
+                return
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(b"data: {\"n\":1}\n\n")
+                self.wfile.flush()
+                time.sleep(1.2)
+                self.wfile.write(b"data: {\"n\":2}\n\n")
+                self.wfile.flush()
+
+        class FakeClient:
+            command = "GET"
+            path = "/mcp"
+            headers = {}
+            close_connection = False
+
+            def __init__(self):
+                self.status = None
+                self.headers_out = []
+                self.wfile = io.BytesIO()
+
+            def send_response(self, status):
+                self.status = status
+
+            def send_header(self, key, value):
+                self.headers_out.append((key, value))
+
+            def end_headers(self):
+                return
+
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), SseUpstream)
+        thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        thread.start()
+        previous = guard.UPSTREAM_URL
+        guard.UPSTREAM_URL = f"http://127.0.0.1:{upstream.server_address[1]}"
+        client = FakeClient()
+        worker = threading.Thread(target=guard.proxy_upstream, args=(client, b""), daemon=True)
+        try:
+            worker.start()
+            deadline = time.time() + 0.8
+            seen = b""
+            while time.time() < deadline:
+                seen = client.wfile.getvalue()
+                if b'"n":1' in seen:
+                    break
+                time.sleep(0.05)
+            self.assertIn(b'"n":1', seen)
+            self.assertNotIn(b'"n":2', seen)
+            worker.join(timeout=3)
+            self.assertIn(b'"n":2', client.wfile.getvalue())
+            self.assertEqual(client.status, 200)
+        finally:
+            guard.UPSTREAM_URL = previous
+            upstream.shutdown()
+            upstream.server_close()
 
 
 class NextcloudMcpDeployConfigTests(SimpleTestCase):

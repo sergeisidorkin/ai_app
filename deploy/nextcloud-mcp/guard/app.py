@@ -211,6 +211,16 @@ def inspect_rpc_for_guard(payload) -> dict | None:
     return decision
 
 
+def _upstream_is_stream(handler: BaseHTTPRequestHandler, response) -> bool:
+    content_type = (response.getheader("Content-Type") or "").lower()
+    if "text/event-stream" in content_type:
+        return True
+    if handler.command == "GET":
+        return True
+    transfer = (response.getheader("Transfer-Encoding") or "").lower()
+    return response.getheader("Content-Length") is None and "chunked" in transfer
+
+
 def proxy_upstream(handler: BaseHTTPRequestHandler, body: bytes) -> None:
     parsed = urlparse(UPSTREAM_URL)
     path = handler.path or "/mcp"
@@ -225,12 +235,38 @@ def proxy_upstream(handler: BaseHTTPRequestHandler, body: bytes) -> None:
         conn = HTTPConnection(parsed.hostname, parsed.port or 80, timeout=120)
     conn.request(handler.command, path, body=body, headers=headers)
     response = conn.getresponse()
-    payload = response.read()
+    streaming = _upstream_is_stream(handler, response)
+    if streaming and getattr(conn, "sock", None) is not None:
+        try:
+            conn.sock.settimeout(None)
+        except OSError:
+            pass
     handler.send_response(response.status)
+    hop = {"transfer-encoding", "connection", "keep-alive"}
+    if streaming:
+        hop.add("content-length")
     for key, value in response.getheaders():
-        if key.lower() in {"transfer-encoding", "connection"}:
+        if key.lower() in hop:
             continue
         handler.send_header(key, value)
+    if streaming:
+        handler.send_header("Cache-Control", "no-cache")
+        handler.send_header("X-Accel-Buffering", "no")
+        handler.send_header("Connection", "close")
+        handler.close_connection = True
+        handler.end_headers()
+        try:
+            read_chunk = getattr(response, "read1", response.read)
+            while True:
+                chunk = read_chunk(8192)
+                if not chunk:
+                    break
+                handler.wfile.write(chunk)
+                handler.wfile.flush()
+        finally:
+            conn.close()
+        return
+    payload = response.read()
     handler.send_header("Content-Length", str(len(payload)))
     handler.end_headers()
     handler.wfile.write(payload)

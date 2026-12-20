@@ -43,6 +43,7 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn('target.postMessage(payload, BRIDGE);', plugin)
         self.assertNotIn('postMessage(payload, "*")', plugin)
         self.assertIn("function allowedOrigin(origin)", iframe)
+        self.assertIn("/office/ai/heartbeat/", iframe)
         self.assertIn("if (!allowedOrigin(event.origin)) return;", iframe)
         self.assertIn("window.parent.postMessage(payload, origin);", iframe)
         self.assertNotIn('postMessage(payload, "*")', iframe)
