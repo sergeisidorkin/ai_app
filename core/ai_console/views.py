@@ -20,7 +20,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from core.ai_console.access import user_can_open_ai_console
 from core.ai_console.crypto import decrypt_secret
-from core.ai_console.ctl import OpenCodeCtlError, container_is_running, list_drafts, read_draft
+from core.ai_console.ctl import OpenCodeCtlError, container_is_ready, list_drafts, read_draft
 from core.ai_console.service import (
     AiConsoleError,
     console_mounts_are_current,
@@ -73,7 +73,7 @@ def ai_console_entry(request):
     next_path = safe_next_path(request.GET.get("next"))
     try:
         console = get_or_create_console(request.user)
-        running = container_is_running(request.user.pk)
+        running = container_is_ready(request.user.pk)
     except AiConsoleError as exc:
         return render(
             request,
@@ -193,11 +193,12 @@ def ai_console_auth_check(request):
     if console is None:
         return HttpResponse(status=401)
     try:
-        running = container_is_running(user.pk)
+        running = container_is_ready(user.pk)
     except OpenCodeCtlError:
         running = False
-    # nginx auth_request only forwards 2xx, 401, and 403. A stopped container
-    # or a stale project mount set must use 403 so the wake redirect can run.
+    # nginx auth_request only forwards 2xx, 401, and 403. A stopped container,
+    # a stale image, or a stale project mount set must use 403 so the wake
+    # redirect can run.
     if not running or not console_mounts_are_current(user, console):
         return HttpResponse(status=403)
     try:

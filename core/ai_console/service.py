@@ -13,7 +13,7 @@ from core.ai_console.access import user_can_open_ai_console
 from core.ai_console.crypto import decrypt_secret, encrypt_secret
 from core.ai_console.ctl import (
     OpenCodeCtlError,
-    container_is_running,
+    container_is_ready,
     container_status,
     ensure_container,
     stop_container,
@@ -335,7 +335,7 @@ def ensure_console_running(user) -> PersonalAiConsole:
     console = get_or_create_console(user)
     descriptor = build_descriptor(user, console)
     try:
-        if container_is_running(user.pk):
+        if container_is_ready(user.pk):
             sync_mounts(user.pk, descriptor)
         else:
             ensure_container(user.pk, console.slot, descriptor)

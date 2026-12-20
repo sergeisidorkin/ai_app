@@ -2589,6 +2589,11 @@ class OpenCodeCtlValidationTests(SimpleTestCase):
             )
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
 
+    def test_status_dry_run_marks_container_not_current(self):
+        result = self._ctl(["status", "7"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('"current":false', result.stdout.replace(" ", ""))
+
     def test_rejects_injected_user_slot_and_extra_args(self):
         bad_user = self._ctl(["status", "1;id"])
         self.assertNotEqual(bad_user.returncode, 0)
