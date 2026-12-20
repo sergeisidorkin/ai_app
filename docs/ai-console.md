@@ -75,4 +75,5 @@ is no extra one-time server step. After deploy, enable the pilot group
 in Django Admin.
 
 Phase 2 file access through Nextcloud MCP is documented in
-`docs/nextcloud-mcp.md`.
+`docs/nextcloud-mcp.md`. The OnlyOffice OpenCode bridge is documented in
+`docs/office-ai.md`.

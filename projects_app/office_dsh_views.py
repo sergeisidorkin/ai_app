@@ -20,7 +20,12 @@ from projects_app.office_dsh import (
     start_turn,
     turn_for_token,
 )
+from projects_app.office_ai import office_dsh_enabled
 from projects_app.views import staff_required
+
+
+def _dsh_disabled_json():
+    return JsonResponse({"ok": False, "error": "Мост OnlyOffice к DSH выключен."}, status=404)
 
 
 def _bearer(request):
@@ -75,6 +80,8 @@ def _plugin_denial(request, message):
 @login_required
 @require_GET
 def office_dsh_bootstrap(request):
+    if not office_dsh_enabled():
+        return _plugin_denial(request, "Мост OnlyOffice к DSH выключен.")
     if not staff_required(request.user):
         return _plugin_denial(request, "Плагин доступен только сотрудникам.")
     origin = (request.GET.get("origin") or "").strip()
@@ -106,6 +113,8 @@ window.setTimeout(function () {{ window.close(); }}, 400);
 @csrf_exempt
 @require_POST
 def office_dsh_resolve(request):
+    if not office_dsh_enabled():
+        return _dsh_disabled_json()
     try:
         user = read_user_token(_bearer(request))
         payload = _body(request)
@@ -124,6 +133,8 @@ def office_dsh_resolve(request):
 @csrf_exempt
 @require_POST
 def office_dsh_start(request):
+    if not office_dsh_enabled():
+        return _dsh_disabled_json()
     try:
         user, workspace, file_key = read_document_token(_bearer(request))
         payload = _body(request)
@@ -143,6 +154,8 @@ def office_dsh_start(request):
 @csrf_exempt
 @require_GET
 def office_dsh_turn(request, turn_id):
+    if not office_dsh_enabled():
+        return _dsh_disabled_json()
     try:
         token = _bearer(request)
         turn = turn_for_token(token, turn_id)
@@ -159,6 +172,8 @@ def office_dsh_turn(request, turn_id):
 @csrf_exempt
 @require_POST
 def office_dsh_cancel(request, turn_id):
+    if not office_dsh_enabled():
+        return _dsh_disabled_json()
     try:
         turn = turn_for_token(_bearer(request), turn_id)
         turn = cancel_turn(turn)

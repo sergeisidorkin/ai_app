@@ -69,7 +69,7 @@
 
       <form method="post" action="{% url 'login' %}">
         {% csrf_token %}
-        {% if "/office/dsh/bootstrap/" in redirect_field_value %}
+        {% if "/office/dsh/bootstrap/" in redirect_field_value or "/office/ai/bootstrap/" in redirect_field_value %}
           <button type="button" id="plugin-close" class="btn btn-outline-secondary w-100 mb-3">Закрыть</button>
         {% endif %}
 
@@ -124,7 +124,8 @@
         }
         var nextInput = document.querySelector('input[name="next"]');
         var nextUrl = nextInput && nextInput.value || "";
-        if (!form || !window.opener || nextUrl.indexOf("/office/dsh/bootstrap/") !== 0) return;
+        var pluginBootstrap = nextUrl.indexOf("/office/dsh/bootstrap/") === 0 || nextUrl.indexOf("/office/ai/bootstrap/") === 0;
+        if (!form || !window.opener || !pluginBootstrap) return;
         var status = document.getElementById("plugin-connect-status");
         form.addEventListener("submit", function (event) {
           event.preventDefault();
@@ -135,7 +136,7 @@
           fetch(form.action, {method: "POST", body: new FormData(form), credentials: "same-origin"})
             .then(function (response) {
               if (!response.ok) return response.text();
-              if (response.url.indexOf("/office/dsh/bootstrap/") === -1) return response.text();
+              if (response.url.indexOf("/office/dsh/bootstrap/") === -1 && response.url.indexOf("/office/ai/bootstrap/") === -1) return response.text();
               var deliver = nextUrl + (nextUrl.indexOf("?") === -1 ? "?" : "&") + "format=json";
               return fetch(deliver, {credentials: "same-origin"}).then(function (tokenResponse) {
                 return tokenResponse.json().then(function (payload) {

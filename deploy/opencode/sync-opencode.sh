@@ -34,6 +34,7 @@ FILES=(
   opencode-ctl.sh
   write-user-files.py
   read-draft.py
+  write-live-context.py
   mount-project-ro.sh
   opencode.json.template
   opencode.env.example
@@ -101,6 +102,7 @@ chmod 0755 \
   "$OPENCODE_ROOT/opencode-ctl.sh" \
   "$OPENCODE_ROOT/write-user-files.py" \
   "$OPENCODE_ROOT/read-draft.py" \
+  "$OPENCODE_ROOT/write-live-context.py" \
   "$OPENCODE_ROOT/mount-project-ro.sh" \
   "$OPENCODE_ROOT/opencode-publish-firewall.sh" \
   "$OPENCODE_ROOT/brand-proxy.py" 2>/dev/null || true

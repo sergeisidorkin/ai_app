@@ -219,6 +219,9 @@ ENFORCE_LOGIN_EXEMPT = (
     # Страница /office/dsh/bootstrap/ остаётся за логином.
     "/office/dsh/resolve/",
     "/office/dsh/turns/",
+    "/office/ai/resolve/",
+    "/office/ai/turns/",
+    "/office/ai/stream/",
     "/gdrive/",
     "/onedrive/",
     "/yadisk/",
@@ -566,6 +569,10 @@ OFFICE_DSH_ENV_FILE = env(
     default="/home/sergei/ai_appdir/env/prod.env",
 )
 OFFICE_DSH_CONTAINER_MOUNT_ROOT = env("OFFICE_DSH_CONTAINER_MOUNT_ROOT", default="/mnt/dsh-projects")
+OFFICE_DSH_ENABLED = env.bool("OFFICE_DSH_ENABLED", default=True)
+OFFICE_AI_OPENCODE_ENABLED = env.bool("OFFICE_AI_OPENCODE_ENABLED", default=False)
+OFFICE_AI_USERS_ROOT = env("OFFICE_AI_USERS_ROOT", default="")
+OFFICE_AI_OPENCODE_BASE = env("OFFICE_AI_OPENCODE_BASE", default="")
 DSH_SORT_LOCAL_ROOTS = tuple(
     root
     for root in env.list("DSH_SORT_LOCAL_ROOTS", default=[])

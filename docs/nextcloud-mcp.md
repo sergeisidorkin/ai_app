@@ -35,7 +35,8 @@ The guard proxies read tools. Mutating tools ask Django:
 
 The existing OnlyOffice panel records an open file when
 `/office/dsh/resolve/` succeeds, and refreshes that lock while the panel
-session is used. PR-6 and PR-7 can reuse the same registry.
+session is used. `/office/ai/resolve/` uses the same resolver and
+registry.
 
 OpenCode V2 `permissions` in `deploy/opencode/opencode.json.template`
 allow WebDAV reads, ask before overwrite or move, and deny `delete*`.
