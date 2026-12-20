@@ -204,6 +204,33 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
         self.assertFalse(decision["allowed"])
         self.assertEqual(decision["status"], "denied_policy")
 
+    def test_docx_text_edit_replaces_paragraph_text(self):
+        office_path = REPO_ROOT / "deploy" / "nextcloud-mcp" / "guard" / "office_edit.py"
+        spec = importlib.util.spec_from_file_location("nextcloud_mcp_guard_office_edit", office_path)
+        office = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(office)
+        document_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Тест доступа</w:t></w:r></w:p></w:body>"
+            "</w:document>"
+        )
+        raw = io.BytesIO()
+        with __import__("zipfile").ZipFile(raw, "w") as archive:
+            archive.writestr("word/document.xml", document_xml)
+        updated, replacements = office.apply_docx_edits(
+            raw.getvalue(),
+            [{"old_string": "Тест доступа", "new_string": "Тест доступа\nПроба"}],
+        )
+        self.assertEqual(replacements, 1)
+        with __import__("zipfile").ZipFile(io.BytesIO(updated)) as archive:
+            xml = archive.read("word/document.xml").decode("utf-8")
+        self.assertIn("Проба", xml)
+        rewritten = office.rewrite_tools_list(
+            {"result": {"tools": [{"name": "nc_webdav_edit_file", "description": "text only"}]}}
+        )
+        self.assertIn(".docx", rewritten["result"]["tools"][0]["description"])
+
     def test_sse_upstream_is_forwarded_before_close(self):
         guard = _load_guard_app()
 
@@ -406,6 +433,23 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertIn(("nextcloud_nc_webdav_delete*", "deny"), rules)
         self.assertNotIn(("nextcloud_nc_webdav_delete_resource", "allow"), rules)
         self.assertNotIn(("nextcloud_nc_webdav_delete_resource", "ask"), rules)
+        self.assertIn(("shell", "deny"), rules)
+        self.assertIn(("execute", "deny"), rules)
+        self.assertIn(("grep", "deny"), rules)
+        self.assertIn(("glob", "deny"), rules)
+        self.assertIn(("read", "deny"), rules)
+        policy_resources = {item["resource"] for item in template["policies"]}
+        self.assertIn("shell:*", policy_resources)
+        self.assertIn("execute:*", policy_resources)
+        self.assertIn("grep:*", policy_resources)
+        self.assertIn("read:/home/opencode/.local/*", policy_resources)
+        self.assertEqual(
+            template["providers"]["corporate-gateway"]["body"]["enable_thinking"],
+            False,
+        )
+        agents = (self.root / "deploy" / "opencode" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("nextcloud_nc_webdav_edit_file", agents)
+        self.assertIn(".docx", agents)
 
     def test_deploy_hook_syncs_stack_and_does_not_touch_dsh_or_nginx(self):
         workflow = (self.root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
@@ -425,7 +469,13 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
             result = subprocess.run(["bash", "-n", str(script)], check=False, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
         compiled = subprocess.run(
-            [sys.executable, "-m", "py_compile", str(self.root / "deploy" / "nextcloud-mcp" / "guard" / "app.py")],
+            [
+                sys.executable,
+                "-m",
+                "py_compile",
+                str(self.root / "deploy" / "nextcloud-mcp" / "guard" / "app.py"),
+                str(self.root / "deploy" / "nextcloud-mcp" / "guard" / "office_edit.py"),
+            ],
             check=False,
             capture_output=True,
             text=True,
@@ -453,6 +503,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
             self.assertEqual(secret.read_text(encoding="utf-8"), "TOKEN_ENCRYPTION_KEY=keep-me\n")
             self.assertEqual(token_db.read_text(encoding="utf-8"), "db\n")
             self.assertTrue((dest / "guard" / "app.py").is_file())
+            self.assertTrue((dest / "guard" / "office_edit.py").is_file())
             second = subprocess.run(
                 ["bash", str(script), str(self.root), str(dest)],
                 check=True,

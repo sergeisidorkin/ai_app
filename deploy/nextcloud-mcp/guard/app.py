@@ -8,14 +8,29 @@ file open in OnlyOffice are blocked. Upstream sources are not modified.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import socket
 import ssl
+import sys
 from http.client import HTTPConnection, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+
+
+def _load_office_edit():
+    path = Path(__file__).resolve().parent / "office_edit.py"
+    spec = importlib.util.spec_from_file_location("nextcloud_mcp_guard_office_edit", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+office_edit = _load_office_edit()
 
 LISTEN_HOST = os.environ.get("MCP_GUARD_LISTEN_HOST", "0.0.0.0")
 LISTEN_PORT = int(os.environ.get("MCP_GUARD_LISTEN_PORT", "4050"))
@@ -89,6 +104,21 @@ def is_read_tool(name: str) -> bool:
 
 def is_mutating_tool(name: str) -> bool:
     return name in MUTATING_TOOLS or name.startswith("nc_webdav_delete")
+
+
+def rpc_method_from_payload(payload) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    return str(payload.get("method") or "")
+
+
+def send_json(handler: BaseHTTPRequestHandler, payload, status: int = 200) -> None:
+    raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Content-Length", str(len(raw)))
+    handler.end_headers()
+    handler.wfile.write(raw)
 
 
 def blocked_rpc_response(request_id, message: str) -> dict:
@@ -221,6 +251,135 @@ def _upstream_is_stream(handler: BaseHTTPRequestHandler, response) -> bool:
     return response.getheader("Content-Length") is None and "chunked" in transfer
 
 
+def call_upstream_rpc(handler: BaseHTTPRequestHandler, payload: dict) -> dict:
+    parsed = urlparse(UPSTREAM_URL)
+    path = handler.path or "/mcp"
+    body = json.dumps(payload).encode("utf-8")
+    headers = {
+        key: value
+        for key, value in handler.headers.items()
+        if key.lower() not in {"host", "content-length"}
+    }
+    headers["Content-Type"] = "application/json"
+    headers["Accept"] = "application/json, text/event-stream"
+    if parsed.scheme == "https":
+        conn = HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=120)
+    else:
+        conn = HTTPConnection(parsed.hostname, parsed.port or 80, timeout=120)
+    try:
+        conn.request("POST", path, body=body, headers=headers)
+        response = conn.getresponse()
+        raw = response.read()
+        return office_edit.parse_mcp_http_body(response.getheader("Content-Type") or "", raw)
+    finally:
+        conn.close()
+
+
+def handle_docx_edit(handler: BaseHTTPRequestHandler, payload: dict) -> None:
+    arguments = tool_arguments_from_rpc(payload)
+    path = str(arguments.get("path") or "")
+    edits = arguments.get("edits") or []
+    if_match = arguments.get("if_match")
+    try:
+        read_rpc = call_upstream_rpc(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": "guard-docx-read",
+                "method": "tools/call",
+                "params": {
+                    "name": "nc_webdav_read_file",
+                    "arguments": {"path": path, "parse_document": "raw"},
+                },
+            },
+        )
+        document, etag = office_edit.decode_raw_docx(office_edit.tool_result_payload(read_rpc))
+        if if_match and etag and str(if_match) not in {"*", etag}:
+            raise ValueError("Файл изменился после чтения; прочитайте его снова.")
+        updated, replacements = office_edit.apply_docx_edits(document, edits)
+        write_rpc = call_upstream_rpc(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": "guard-docx-write",
+                "method": "tools/call",
+                "params": {
+                    "name": "nc_webdav_write_file",
+                    "arguments": {
+                        "path": path,
+                        "content": office_edit.encode_docx(updated),
+                        "content_type": office_edit.DOCX_CONTENT_TYPE,
+                        "if_match": etag or if_match or "*",
+                    },
+                },
+            },
+        )
+        written = office_edit.tool_result_payload(write_rpc)
+        result = {
+            "path": path,
+            "etag": written.get("etag"),
+            "size": written.get("size") or len(updated),
+            "replacements": replacements,
+            "edits_applied": len(edits) if isinstance(edits, list) else 0,
+            "success": True,
+            "diff": "",
+            "diff_truncated": False,
+        }
+        record_audit("nc_webdav_edit_file", "allowed", path, "docx text edit")
+        send_json(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": payload.get("id"),
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
+                    "structuredContent": result,
+                    "isError": False,
+                },
+            },
+        )
+    except Exception as exc:
+        record_audit("nc_webdav_edit_file", "error", path, str(exc))
+        send_json(handler, blocked_rpc_response(payload.get("id"), str(exc)))
+
+
+def proxy_tools_list(handler: BaseHTTPRequestHandler, body: bytes) -> None:
+    parsed = urlparse(UPSTREAM_URL)
+    path = handler.path or "/mcp"
+    headers = {
+        key: value
+        for key, value in handler.headers.items()
+        if key.lower() not in {"host", "content-length"}
+    }
+    if parsed.scheme == "https":
+        conn = HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=120)
+    else:
+        conn = HTTPConnection(parsed.hostname, parsed.port or 80, timeout=120)
+    try:
+        conn.request("POST", path, body=body, headers=headers)
+        response = conn.getresponse()
+        raw = response.read()
+        content_type = response.getheader("Content-Type") or "application/json"
+        try:
+            rpc = office_edit.parse_mcp_http_body(content_type, raw)
+            raw = office_edit.encode_mcp_http_body(
+                content_type, office_edit.rewrite_tools_list(rpc)
+            )
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
+            pass
+        handler.send_response(response.status)
+        hop = {"transfer-encoding", "connection", "keep-alive", "content-length"}
+        for key, value in response.getheaders():
+            if key.lower() in hop:
+                continue
+            handler.send_header(key, value)
+        handler.send_header("Content-Length", str(len(raw)))
+        handler.end_headers()
+        handler.wfile.write(raw)
+    finally:
+        conn.close()
+
+
 def proxy_upstream(handler: BaseHTTPRequestHandler, body: bytes) -> None:
     parsed = urlparse(UPSTREAM_URL)
     path = handler.path or "/mcp"
@@ -310,12 +469,16 @@ class GuardHandler(BaseHTTPRequestHandler):
             elif decision.get("status") == "error":
                 record_audit(name, "error", str(decision.get("path") or ""), "lock check failed")
             response = blocked_rpc_response(payload.get("id") if isinstance(payload, dict) else None, decision.get("message") or OPEN_DOCUMENT_MESSAGE)
-            raw = json.dumps(response).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
+            send_json(self, response)
+            return
+        if rpc_method_from_payload(payload) == "tools/list":
+            proxy_tools_list(self, body)
+            return
+        arguments = tool_arguments_from_rpc(payload) if payload is not None else {}
+        if tool_name_from_rpc(payload) == "nc_webdav_edit_file" and office_edit.is_docx_path(
+            str(arguments.get("path") or "")
+        ):
+            handle_docx_edit(self, payload)
             return
         proxy_upstream(self, body)
 

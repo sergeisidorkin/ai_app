@@ -37,6 +37,7 @@ FILES=(
   write-live-context.py
   mount-project-ro.sh
   opencode.json.template
+  AGENTS.md
   opencode.env.example
   ai-app-opencode-ctl.sudoers
   opencode-idle-reaper.service

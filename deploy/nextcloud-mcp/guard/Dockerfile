@@ -3,7 +3,7 @@ FROM python:3.12-alpine
 
 RUN adduser -D -H -u 1000 guard
 WORKDIR /app
-COPY app.py /app/app.py
+COPY app.py office_edit.py /app/
 USER 1000:1000
 EXPOSE 4050
 ENV MCP_GUARD_LISTEN_HOST=0.0.0.0 \

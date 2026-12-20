@@ -11,6 +11,10 @@
         "baseURL": "http://litellm:4000/v1",
         "apiKey": "{env:LITELLM_VIRTUAL_KEY}"
       },
+      "body": {
+        "enable_thinking": false,
+        "chat_template_kwargs": { "enable_thinking": false }
+      },
       "discovery": {
         "format": "litellm"
       }
@@ -27,11 +31,34 @@
   },
   "policies": [
     { "action": "provider.use", "resource": "*", "effect": "deny" },
-    { "action": "provider.use", "resource": "corporate-gateway", "effect": "allow" }
+    { "action": "provider.use", "resource": "corporate-gateway", "effect": "allow" },
+    { "action": "tool.use", "resource": "shell:*", "effect": "deny" },
+    { "action": "tool.use", "resource": "execute:*", "effect": "deny" },
+    { "action": "tool.use", "resource": "grep:*", "effect": "deny" },
+    { "action": "tool.use", "resource": "glob:*", "effect": "deny" },
+    { "action": "tool.use", "resource": "read:/home/opencode/.local/*", "effect": "deny" },
+    { "action": "tool.use", "resource": "edit:/home/opencode/.local/*", "effect": "deny" },
+    { "action": "tool.use", "resource": "read:/home/opencode/.cache/*", "effect": "deny" },
+    { "action": "tool.use", "resource": "edit:/home/opencode/.cache/*", "effect": "deny" },
+    { "action": "tool.use", "resource": "read:/home/opencode/.config/opencode/*", "effect": "deny" },
+    { "action": "tool.use", "resource": "edit:/home/opencode/.config/opencode/*", "effect": "deny" }
   ],
   "permissions": [
     { "action": "webfetch", "resource": "*", "effect": "deny" },
     { "action": "websearch", "resource": "*", "effect": "deny" },
+    { "action": "shell", "resource": "*", "effect": "deny" },
+    { "action": "execute", "resource": "*", "effect": "deny" },
+    { "action": "grep", "resource": "*", "effect": "deny" },
+    { "action": "glob", "resource": "*", "effect": "deny" },
+    { "action": "external_directory", "resource": "/home/opencode/.local/*", "effect": "deny" },
+    { "action": "external_directory", "resource": "/home/opencode/.cache/*", "effect": "deny" },
+    { "action": "external_directory", "resource": "/home/opencode/.config/opencode/*", "effect": "deny" },
+    { "action": "read", "resource": "/home/opencode/.local/*", "effect": "deny" },
+    { "action": "edit", "resource": "/home/opencode/.local/*", "effect": "deny" },
+    { "action": "read", "resource": "/home/opencode/.cache/*", "effect": "deny" },
+    { "action": "edit", "resource": "/home/opencode/.cache/*", "effect": "deny" },
+    { "action": "read", "resource": "/home/opencode/.config/opencode/*", "effect": "deny" },
+    { "action": "edit", "resource": "/home/opencode/.config/opencode/*", "effect": "deny" },
     { "action": "nextcloud_nc_webdav_list_directory", "resource": "*", "effect": "allow" },
     { "action": "nextcloud_nc_webdav_read_file", "resource": "*", "effect": "allow" },
     { "action": "nextcloud_nc_webdav_view_image", "resource": "*", "effect": "allow" },

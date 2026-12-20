@@ -32,6 +32,7 @@ FILES=(
   nginx-mcp.example.conf
   guard/Dockerfile
   guard/app.py
+  guard/office_edit.py
 )
 
 desired="$(
@@ -61,6 +62,7 @@ done
 chmod 0755 "$NEXTCLOUD_MCP_ROOT/sync-nextcloud-mcp.sh" \
   "$NEXTCLOUD_MCP_ROOT/healthcheck.sh" 2>/dev/null || true
 chmod 0644 "$NEXTCLOUD_MCP_ROOT/guard/app.py" \
+  "$NEXTCLOUD_MCP_ROOT/guard/office_edit.py" \
   "$NEXTCLOUD_MCP_ROOT/guard/Dockerfile" 2>/dev/null || true
 
 # Never copy or replace the live secrets file.
