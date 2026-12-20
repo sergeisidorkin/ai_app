@@ -52,6 +52,11 @@ install_one() {
   echo "OnlyOffice plugin $guid is served"
 }
 
+# The Project panel JS changed, so the previous GUID must leave the host and
+# the Document Server. A leftover host copy must not be treated as an extra
+# plugin: otherwise this script reinstalls it and the removal below never runs.
+OLD_PROJECT_GUID='asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}'
+
 shopt -s nullglob
 installed=0
 installed_guids=" "
@@ -69,6 +74,9 @@ if [[ -d "$PLUGIN_HOST" ]]; then
       continue
     fi
     guid="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["guid"])' "$src/config.json")"
+    if [[ "$guid" == "$OLD_PROJECT_GUID" || "$(basename "$src")" == "$OLD_PROJECT_GUID" ]]; then
+      continue
+    fi
     if [[ "$installed_guids" == *" $guid "* ]]; then
       continue
     fi
@@ -82,14 +90,9 @@ if [[ "$installed" -ne 1 ]]; then
   exit 1
 fi
 
-# The Project panel JS changed, so the previous GUID must leave the host and
-# the Document Server. Otherwise the service worker keeps serving the old bridge.
-OLD_PROJECT_GUID='asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}'
-if [[ "$installed_guids" != *" $OLD_PROJECT_GUID "* ]]; then
-  rm -rf "/opt/onlyoffice/plugins/$OLD_PROJECT_GUID"
-  docker exec "$CONTAINER" rm -rf "/var/www/onlyoffice/documentserver/sdkjs-plugins/$OLD_PROJECT_GUID" || true
-  echo "Removed previous OnlyOffice Project panel $OLD_PROJECT_GUID"
-fi
+rm -rf "/opt/onlyoffice/plugins/$OLD_PROJECT_GUID"
+docker exec "$CONTAINER" rm -rf "/var/www/onlyoffice/documentserver/sdkjs-plugins/$OLD_PROJECT_GUID" || true
+echo "Removed previous OnlyOffice Project panel $OLD_PROJECT_GUID"
 
 # The community image does not ship the AI tab. The plugin is staged on the host,
 # and the editor shows the tab only when this guid is in autostart.

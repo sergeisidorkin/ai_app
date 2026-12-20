@@ -56,6 +56,12 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn("scripts/*.js", script)
         self.assertIn("asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}", script)
         self.assertIn("sdkjs-plugins/$OLD_PROJECT_GUID", script)
+        self.assertIn('"$guid" == "$OLD_PROJECT_GUID"', script)
+        self.assertIn('basename "$src"', script)
+        self.assertNotIn(
+            'if [[ "$installed_guids" != *" $OLD_PROJECT_GUID "* ]]; then',
+            script,
+        )
         self.assertTrue((PLUGIN / "config.json").is_file())
         self.assertTrue(PANEL_JS.is_file())
 

@@ -4,7 +4,7 @@ Phase 2 file access for personal OpenCode consoles.
 `/opt/dsh` stays the shared report-check backend and is not modified.
 
 The stack uses the unmodified upstream image
-`ghcr.io/cbcoutinho/nextcloud-mcp-server:v0.272.4` with
+`ghcr.io/cbcoutinho/nextcloud-mcp-server:0.272.4` with
 `--oauth --enable-app webdav` and `MCP_DEPLOYMENT_MODE=login_flow`.
 Business rules live in the separate `nextcloud-mcp-guard` container.
 

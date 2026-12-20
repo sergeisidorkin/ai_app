@@ -282,7 +282,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         guard = compose["services"]["nextcloud-mcp-guard"]
         self.assertEqual(
             upstream["image"],
-            "${NEXTCLOUD_MCP_IMAGE:-ghcr.io/cbcoutinho/nextcloud-mcp-server:v0.272.4}",
+            "${NEXTCLOUD_MCP_IMAGE:-ghcr.io/cbcoutinho/nextcloud-mcp-server:0.272.4}",
         )
         self.assertEqual(
             upstream["command"],
@@ -295,6 +295,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertTrue(compose["networks"]["opencode_llm"]["internal"])
         self.assertTrue(compose["networks"]["nextcloud_mcp_internal"]["internal"])
         self.assertNotIn("nextcloud-mcp", str(guard.get("ports")))
+        self.assertIn("cloud.imcmontanai.ru:host-gateway", upstream.get("extra_hosts") or [])
 
         env_text = (self.root / "deploy" / "nextcloud-mcp" / "nextcloud-mcp.env.example").read_text(
             encoding="utf-8"
@@ -307,7 +308,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertIn("NEXTCLOUD_HOST=", env_text)
         self.assertIn("NEXTCLOUD_MCP_SERVER_URL=", env_text)
         self.assertIn("MCP_GUARD_INTERNAL_TOKEN=", env_text)
-        self.assertIn("ghcr.io/cbcoutinho/nextcloud-mcp-server:v0.272.4", env_text)
+        self.assertIn("ghcr.io/cbcoutinho/nextcloud-mcp-server:0.272.4", env_text)
         self.assertNotIn("NEXTCLOUD_PASSWORD=", env_text)
         self.assertNotIn("nextcloud-mcp-server:latest", env_text)
 
@@ -355,6 +356,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
 
     def test_sync_script_does_not_overwrite_secrets_or_token_db(self):
         script = self.root / "deploy" / "nextcloud-mcp" / "sync-nextcloud-mcp.sh"
+        self.assertIn('chown 1000:0 "$NEXTCLOUD_MCP_ROOT/data"', script.read_text(encoding="utf-8"))
         with __import__("tempfile").TemporaryDirectory() as raw:
             dest = Path(raw) / "opt-mcp"
             dest.mkdir()

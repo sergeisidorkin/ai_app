@@ -69,6 +69,9 @@ if [[ -f "$NEXTCLOUD_MCP_ROOT/nextcloud-mcp.env" ]]; then
 fi
 
 mkdir -p "$NEXTCLOUD_MCP_ROOT/data"
+# Upstream image runs as uid 1000 and must write tokens.db.
+chown 1000:0 "$NEXTCLOUD_MCP_ROOT/data" 2>/dev/null || true
+chmod 0770 "$NEXTCLOUD_MCP_ROOT/data" 2>/dev/null || true
 
 stamp_file="$NEXTCLOUD_MCP_ROOT/.ai-app-nextcloud-mcp.sha256"
 previous=""
