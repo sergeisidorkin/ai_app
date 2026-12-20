@@ -1591,6 +1591,9 @@ class DshBrandingTests(SimpleTestCase):
         self.assertIn("image and weights are not pulled", workflow)
         self.assertNotIn("systemctl enable sglang-compose", workflow)
         self.assertNotIn("docker compose --env-file /opt/sglang/sglang.env up", workflow)
+        yaml.safe_load(workflow)
+        self.assertIn('echo "APP_USER=${app_user}"', workflow)
+        self.assertIn("console-models.env", workflow)
 
     def test_sync_sidecar_copies_branding_into_an_existing_root(self):
         with tempfile.TemporaryDirectory() as raw:

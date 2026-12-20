@@ -232,13 +232,13 @@ jobs:
                 if [ -z "$app_user" ]; then
                   app_user="sergei"
                 fi
-                sudo tee "$LITELLM_ROOT/console-models.env" >/dev/null <<EOF
-APP_USER=${app_user}
-REPO_DIR=${REPO_DIR}
-VENV_PYTHON=${VENV_DIR}/bin/python
-DJANGO_ENV_FILE=${ENV_PATH_FILE}
-DJANGO_ENV=${DJANGO_ENV:-prod}
-EOF
+                {
+                  echo "APP_USER=${app_user}"
+                  echo "REPO_DIR=${REPO_DIR}"
+                  echo "VENV_PYTHON=${VENV_DIR}/bin/python"
+                  echo "DJANGO_ENV_FILE=${ENV_PATH_FILE}"
+                  echo "DJANGO_ENV=${DJANGO_ENV:-prod}"
+                } | sudo tee "$LITELLM_ROOT/console-models.env" >/dev/null
                 sudo chmod 644 "$LITELLM_ROOT/console-models.env"
                 sudo sed "s/^APP_USER /${app_user} /" \
                   "$REPO_DIR/deploy/litellm/ai-app-console-models.sudoers" > /tmp/ai-app-console-models.sudoers
