@@ -75,7 +75,11 @@ Do not paste keys into chat.
 
 1. Register a static OIDC client for the MCP server in Nextcloud
    (Administration → OpenID Connect). Do not rely on dynamic client
-   registration.
+   registration. Set allowed scopes to
+   `openid profile email offline_access files.read files.write`.
+   If the client is limited to the OpenID scopes, Nextcloud drops
+   `files.read` and `files.write`, and the console never receives the
+   WebDAV tools.
 2. Create `/opt/nextcloud-mcp/nextcloud-mcp.env` from
    `nextcloud-mcp.env.example`. Fill `NEXTCLOUD_OIDC_CLIENT_ID`,
    `NEXTCLOUD_OIDC_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`,
