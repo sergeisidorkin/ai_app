@@ -79,7 +79,7 @@ PROVIDER_ROUTES = {
     "openrouter": {
         "model": "openrouter/{upstream_id}",
         "api_key": "os.environ/OPENROUTER_API_KEY",
-        "api_base": "https://openrouter.ai/api/v1",
+        "api_base": "os.environ/OPENROUTER_API_BASE",
         "requires_price": False,
     },
 }

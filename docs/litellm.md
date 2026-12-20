@@ -82,10 +82,13 @@ After merge to `main`, `.github/workflows/deploy.yml`:
 - if the file is still missing, leaves the stack stopped and continues the
   app deploy
 
-OpenRouter is queried only when `OPENROUTER_API_KEY` is present and the host
-can reach OpenRouter. A failed provider refresh keeps the last good inventory
-for that provider. New live ids start disabled. Missing ids are forced off.
-LiteLLM wildcards are not used.
+OpenRouter is queried only when `OPENROUTER_API_KEY` is present. Production
+must set `OPENROUTER_API_BASE=https://llm-relay.imcmontanai.ru/api/v1` and put
+the relay bearer in `OPENROUTER_API_KEY`. The Moscow host cannot call
+`https://openrouter.ai` directly. Local development can point the same
+variables at `https://llm-relay-dev.imcmontanai.ru/api/v1`. A failed provider
+refresh keeps the last good inventory for that provider. New live ids start
+disabled. Missing ids are forced off. LiteLLM wildcards are not used.
 
 ## Catalog pricing
 

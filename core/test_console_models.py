@@ -104,6 +104,18 @@ class ConsoleModelCatalogHelperTests(SimpleTestCase):
         self.assertNotIn("*", rendered)
         self.assertNotRegex(rendered, r"sk-[A-Za-z0-9]{8,}")
 
+    def test_openrouter_route_uses_relay_env_base(self):
+        catalog = _catalog()
+        entry = catalog.build_model_entry(
+            "openrouter",
+            "qwen/qwen3.5-27b",
+            "openrouter/qwen/qwen3.5-27b",
+            {},
+        )
+        self.assertEqual(entry["litellm_params"]["api_base"], "os.environ/OPENROUTER_API_BASE")
+        self.assertEqual(entry["litellm_params"]["api_key"], "os.environ/OPENROUTER_API_KEY")
+        self.assertNotIn("openrouter.ai", json.dumps(entry))
+
     def test_refresh_skips_openrouter_without_key_and_filters_chat(self):
         import importlib.util
 
@@ -122,6 +134,8 @@ class ConsoleModelCatalogHelperTests(SimpleTestCase):
                         {"id": "text-embedding-v3"},
                     ]
                 }
+            if "llm-relay" in url:
+                raise AssertionError(url)
             if "maas.aliyuncs.com" in url or "dashscope" in url or url.endswith("/models"):
                 if "deepseek.com" in url:
                     return {"data": [{"id": "deepseek-flash"}, {"id": "deepseek-v4-pro"}]}
@@ -156,6 +170,47 @@ class ConsoleModelCatalogHelperTests(SimpleTestCase):
         dumped = json.dumps(inventory)
         self.assertNotIn("present", dumped)
         self.assertNotIn("sk-", dumped)
+
+    def test_refresh_reads_openrouter_through_relay_base(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "refresh_model_inventory",
+            DEPLOY / "refresh-model-inventory.py",
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        seen = []
+
+        def fake_fetch(url, api_key="", timeout=25.0):
+            seen.append(url)
+            if "siliconflow" in url:
+                return {"data": [{"id": "Qwen/Qwen3.5-27B"}]}
+            if "deepseek.com" in url:
+                return {"data": [{"id": "deepseek-flash"}]}
+            if "30000" in url:
+                return {"data": [{"id": "qwen3.8-27b-local"}]}
+            if "llm-relay.imcmontanai.ru/api/v1/models" in url:
+                return {"data": [{"id": "qwen/qwen3.5-27b"}]}
+            if "maas.aliyuncs.com" in url or "dashscope" in url or "example.test" in url:
+                return {"data": [{"id": "qwen-plus"}]}
+            raise AssertionError(url)
+
+        env = {
+            "SILICONFLOW_API_KEY": "present",
+            "SILICONFLOW_API_BASE": "https://api.siliconflow.com/v1",
+            "DASHSCOPE_WS_API_KEY": "present",
+            "DASHSCOPE_API_BASE": "https://ws.example.test/compatible-mode/v1",
+            "DEEPSEEK_API_KEY": "present",
+            "SGLANG_API_KEY": "none",
+            "OPENROUTER_API_KEY": "present",
+            "OPENROUTER_API_BASE": "https://llm-relay.imcmontanai.ru/api/v1",
+        }
+        inventory = module.refresh_inventory(env, {"providers": {}}, fetch=fake_fetch)
+        aliases = [row["alias"] for row in _catalog().inventory_models(inventory)]
+        self.assertIn("openrouter/qwen/qwen3.5-27b", aliases)
+        self.assertTrue(any("llm-relay.imcmontanai.ru/api/v1/models" in url for url in seen))
+        self.assertFalse(any("openrouter.ai" in url for url in seen))
 
     def test_bootstrap_catalog_has_working_seed_and_no_stale_alibaba(self):
         catalog = _catalog()

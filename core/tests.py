@@ -2413,6 +2413,16 @@ class LiteLLMDeployFilesTests(SimpleTestCase):
         self.assertNotIn("alibaba/tongyi-tingwu-slp", config)
         self.assertNotIn("alibaba/qwen-coder-plus", config)
         self.assertNotIn("alibaba/qwen2-7b-instruct", config)
+        self.assertNotIn("openrouter.ai", config)
+        catalog_py = (self.root / "deploy" / "litellm" / "console_model_catalog.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("os.environ/OPENROUTER_API_BASE", catalog_py)
+        self.assertNotIn("https://openrouter.ai/api/v1", catalog_py)
+        env_example = (self.root / "deploy" / "litellm" / "litellm.env.example").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("OPENROUTER_API_BASE=https://llm-relay.imcmontanai.ru/api/v1", env_example)
 
         catalog = yaml.safe_load(config)
         for item in catalog["model_list"]:
