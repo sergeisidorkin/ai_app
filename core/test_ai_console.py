@@ -376,11 +376,13 @@ class _FakeLiteLLM:
         return True
 
     def generate_user_key(self, user, **kwargs):
-        self.generated.append((user.pk, kwargs.get("max_budget"), kwargs.get("key_alias")))
+        self.generated.append(
+            (user.pk, kwargs.get("max_budget"), kwargs.get("key_alias"), kwargs.get("models"))
+        )
         return {"key": f"sk-virtual-new-{user.pk}"}
 
     def update_key(self, key, **kwargs):
-        self.updated.append((key, kwargs.get("max_budget")))
+        self.updated.append((key, kwargs.get("max_budget"), kwargs.get("models")))
         return {"ok": True}
 
     def block_key(self, key):
@@ -455,7 +457,7 @@ class PersonalAiConsoleAdminTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.console.refresh_from_db()
         self.assertEqual(str(self.console.monthly_budget_usd), "12.50")
-        self.assertIn(("sk-virtual-pilot", 12.5), self.fake.updated)
+        self.assertIn(("sk-virtual-pilot", 12.5, None), self.fake.updated)
 
     def test_stop_action_stops_container(self):
         patches = self._patches()
@@ -512,7 +514,7 @@ class PersonalAiConsoleAdminTests(TestCase):
         self.console.monthly_budget_usd = 18
         with patch("core.ai_console.service.LiteLLMClient", return_value=self.fake):
             sync_console_budget(self.console)
-        self.assertEqual(self.fake.updated, [("sk-virtual-pilot", 18.0)])
+        self.assertEqual(self.fake.updated, [("sk-virtual-pilot", 18.0, None)])
 
     def test_reissue_console_key_blocks_when_delete_fails(self):
         from core.litellm_client import LiteLLMError

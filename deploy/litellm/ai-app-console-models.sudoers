@@ -1,0 +1,4 @@
+# Installed by deploy.yml as /etc/sudoers.d/ai-app-console-models.
+# The placeholder APP_USER is replaced with the account that runs gunicorn.
+APP_USER ALL=(root) NOPASSWD: /opt/litellm/console-models-ctl.sh publish
+APP_USER ALL=(root) NOPASSWD: /opt/litellm/console-models-ctl.sh sync

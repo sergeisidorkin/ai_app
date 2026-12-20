@@ -32,6 +32,14 @@ updates the LiteLLM key budget. Secrets are not shown.
 `python manage.py check_ai_console` reports gateway health, container
 state, and spend without printing keys.
 
+Superusers also see **Модели консоли ИИ**. Each row is one live console
+alias: provider id, whether it is still served, whether it is enabled for
+personal consoles, and the stored price when one is known. New live ids
+start disabled. A model the provider no longer lists is forced off and
+cannot be turned back on. The default console model `Qwen/Qwen3.5-27B`
+stays enabled. Saving the allow-list republishes LiteLLM and updates each
+virtual key.
+
 ## What Deploy installs
 
 After merge to `main`, Deploy:

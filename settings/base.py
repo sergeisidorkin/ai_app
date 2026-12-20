@@ -512,6 +512,17 @@ AI_CONSOLE_INTERNAL_HEADER = env("AI_CONSOLE_INTERNAL_HEADER", default="X-Ai-Con
 AI_CONSOLE_INTERNAL_HEADER_VALUE = env("AI_CONSOLE_INTERNAL_HEADER_VALUE", default="1")
 AI_CONSOLE_AUTO_PROVISION_STAFF = env.bool("AI_CONSOLE_AUTO_PROVISION_STAFF", default=False)
 AI_CONSOLE_DRAFTS_NEXTCLOUD_ROOT = env("AI_CONSOLE_DRAFTS_NEXTCLOUD_ROOT", default="99_AI_Черновики")
+CONSOLE_MODELS_INVENTORY = env("CONSOLE_MODELS_INVENTORY", default="/opt/litellm/model-inventory.json")
+CONSOLE_MODELS_SEED = env(
+    "CONSOLE_MODELS_SEED",
+    default=str(BASE_DIR / "deploy" / "litellm" / "console-model-seed.json"),
+)
+CONSOLE_MODELS_CTL_SCRIPT = env(
+    "CONSOLE_MODELS_CTL_SCRIPT",
+    default="/opt/litellm/console-models-ctl.sh",
+)
+CONSOLE_MODELS_CTL_SUDO = env.bool("CONSOLE_MODELS_CTL_SUDO", default=True)
+CONSOLE_MODELS_CTL_TIMEOUT = env.float("CONSOLE_MODELS_CTL_TIMEOUT", default=120.0)
 
 # === DeepSeek Harness admin console ===
 DSH_BASE_URL = env("DSH_BASE_URL", default="")

@@ -21,6 +21,7 @@ from core.ai_console.ctl import (
     touch_container,
 )
 from core.ai_console.projects import allowed_project_descriptors, projects_digest
+from core.console_models import key_allow_list
 from core.litellm_client import LiteLLMClient, LiteLLMError, litellm_key_alias
 from core.models import PersonalAiConsole
 
@@ -113,10 +114,11 @@ def _issue_virtual_key(console: PersonalAiConsole) -> str:
     if not client.is_configured():
         raise AiConsoleError("Шлюз LiteLLM не настроен.", status=503)
     try:
-        body = client.generate_user_key(
-            console.user,
-            max_budget=float(console.monthly_budget_usd),
-        )
+        kwargs = {"max_budget": float(console.monthly_budget_usd)}
+        models = key_allow_list()
+        if models is not None:
+            kwargs["models"] = models
+        body = client.generate_user_key(console.user, **kwargs)
     except LiteLLMError as exc:
         raise AiConsoleError("Не удалось выпустить ключ LiteLLM.", status=503) from exc
     key = str(body.get("key") or "").strip()
@@ -201,11 +203,14 @@ def reissue_console_key(console: PersonalAiConsole) -> None:
         raise AiConsoleError("Шлюз LiteLLM не настроен.", status=503)
     alias = f"{litellm_key_alias(console.user)}-r{secrets.token_hex(3)}"[:255]
     try:
-        body = client.generate_user_key(
-            console.user,
-            max_budget=float(console.monthly_budget_usd),
-            key_alias=alias,
-        )
+        kwargs = {
+            "max_budget": float(console.monthly_budget_usd),
+            "key_alias": alias,
+        }
+        models = key_allow_list()
+        if models is not None:
+            kwargs["models"] = models
+        body = client.generate_user_key(console.user, **kwargs)
     except LiteLLMError as exc:
         raise AiConsoleError("Не удалось выпустить ключ LiteLLM.", status=503) from exc
     new_key = str(body.get("key") or "").strip()
