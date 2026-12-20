@@ -4,7 +4,7 @@ Phase 2 file access for personal OpenCode consoles.
 `/opt/dsh` stays the shared report-check backend and is not modified.
 
 The stack uses the unmodified upstream image
-`ghcr.io/cbcoutinho/nextcloud-mcp-server:v0.272.4` with
+`ghcr.io/cbcoutinho/nextcloud-mcp-server:0.272.4` with
 `--oauth --enable-app webdav` and `MCP_DEPLOYMENT_MODE=login_flow`.
 Business rules live in the separate `nextcloud-mcp-guard` container.
 
@@ -21,10 +21,23 @@ Business rules live in the separate `nextcloud-mcp-guard` container.
   data/                      # tokens.db, encrypted Login Flow app passwords
 ```
 
-OpenCode containers call only `http://nextcloud-mcp-guard:4050/mcp`.
-The upstream server is published on `127.0.0.1:4051` for the browser
-OAuth / Login Flow callback. Direct MCP access from a console to
-`nextcloud-mcp` is closed by Docker networks.
+OpenCode containers call
+`https://cloud.imcmontanai.ru/nextcloud-mcp/mcp`. That public URL is the
+OAuth resource identifier, so protected-resource metadata matches the
+configured server URL. nginx sends `/nextcloud-mcp/mcp` to the guard on
+`127.0.0.1:4050`. Other `/nextcloud-mcp/` paths stay on the upstream
+server at `127.0.0.1:4051` for browser OAuth and Login Flow. Direct
+console access to `nextcloud-mcp` on the internal network stays closed.
+OpenCode 2.6.4 identifies itself with
+`https://opencode.ai/oauth/opencode/client.json` when the MCP
+authorization server advertises CIMD. Set `CIMD_ALLOWED_HOSTS=opencode.ai`
+in `nextcloud-mcp.env`. Leave `ENABLE_DCR` unset: Nextcloud `oidc` has no
+registration endpoint, and login_flow refuses `/oauth/register` by default.
+Host `/etc/hosts` maps `cloud.imcmontanai.ru` to `127.0.0.1`, so
+`opencode-ctl.sh` starts each console with
+`--add-host cloud.imcmontanai.ru:host-gateway`, and the publish firewall
+allows console connections to host TCP 443. Internet forward from the
+publish bridge stays dropped.
 
 The guard proxies read tools. Mutating tools ask Django:
 
@@ -62,15 +75,20 @@ Do not paste keys into chat.
 
 1. Register a static OIDC client for the MCP server in Nextcloud
    (Administration → OpenID Connect). Do not rely on dynamic client
-   registration.
+   registration. Set allowed scopes to
+   `openid profile email offline_access files.read files.write`.
+   If the client is limited to the OpenID scopes, Nextcloud drops
+   `files.read` and `files.write`, and the console never receives the
+   WebDAV tools.
 2. Create `/opt/nextcloud-mcp/nextcloud-mcp.env` from
    `nextcloud-mcp.env.example`. Fill `NEXTCLOUD_OIDC_CLIENT_ID`,
    `NEXTCLOUD_OIDC_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`,
-   `NEXTCLOUD_HOST`, and `MCP_GUARD_INTERNAL_TOKEN`.
+   `NEXTCLOUD_HOST`, and `MCP_GUARD_INTERNAL_TOKEN`. Keep
+   `CIMD_ALLOWED_HOSTS=opencode.ai` so the console can start MCP OAuth.
 3. Add the same `MCP_GUARD_INTERNAL_TOKEN` to gunicorn `prod.env`.
    See `deploy/nextcloud-mcp/prod.env.nextcloud-mcp.example`.
-4. Install the OAuth callback route from `nginx-mcp.example.conf` and
-   reload nginx once.
+4. Install the OAuth callback route and the host-root well-known
+   discovery routes from `nginx-mcp.example.conf`, then reload nginx once.
 5. Confirm the guard container can read `/run/ai_app/ai_app.sock`
    (example gunicorn unit uses group `www-data`).
 6. Start the stack once if Deploy synced files before the env existed:

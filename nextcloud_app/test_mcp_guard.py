@@ -270,6 +270,63 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
             upstream.shutdown()
             upstream.server_close()
 
+    def test_post_proxy_sends_content_length_once(self):
+        guard = _load_guard_app()
+
+        class JsonUpstream(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format, *args):
+                return
+
+            def do_POST(self):
+                body = b'{"ok":true}'
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        class FakeClient:
+            command = "POST"
+            path = "/mcp"
+            headers = {}
+            close_connection = False
+
+            def __init__(self):
+                self.status = None
+                self.headers_out = []
+                self.wfile = io.BytesIO()
+
+            def send_response(self, status):
+                self.status = status
+
+            def send_header(self, key, value):
+                self.headers_out.append((key, value))
+
+            def end_headers(self):
+                return
+
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), JsonUpstream)
+        thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        thread.start()
+        previous = guard.UPSTREAM_URL
+        guard.UPSTREAM_URL = f"http://127.0.0.1:{upstream.server_address[1]}"
+        client = FakeClient()
+        try:
+            guard.proxy_upstream(client, b"{}")
+            lengths = [
+                value
+                for key, value in client.headers_out
+                if key.lower() == "content-length"
+            ]
+            self.assertEqual(client.status, 401)
+            self.assertEqual(lengths, ["11"])
+            self.assertEqual(client.wfile.getvalue(), b'{"ok":true}')
+        finally:
+            guard.UPSTREAM_URL = previous
+            upstream.shutdown()
+            upstream.server_close()
 
 class NextcloudMcpDeployConfigTests(SimpleTestCase):
     root = REPO_ROOT
@@ -282,7 +339,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         guard = compose["services"]["nextcloud-mcp-guard"]
         self.assertEqual(
             upstream["image"],
-            "${NEXTCLOUD_MCP_IMAGE:-ghcr.io/cbcoutinho/nextcloud-mcp-server:v0.272.4}",
+            "${NEXTCLOUD_MCP_IMAGE:-ghcr.io/cbcoutinho/nextcloud-mcp-server:0.272.4}",
         )
         self.assertEqual(
             upstream["command"],
@@ -295,6 +352,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertTrue(compose["networks"]["opencode_llm"]["internal"])
         self.assertTrue(compose["networks"]["nextcloud_mcp_internal"]["internal"])
         self.assertNotIn("nextcloud-mcp", str(guard.get("ports")))
+        self.assertIn("cloud.imcmontanai.ru:host-gateway", upstream.get("extra_hosts") or [])
 
         env_text = (self.root / "deploy" / "nextcloud-mcp" / "nextcloud-mcp.env.example").read_text(
             encoding="utf-8"
@@ -302,14 +360,32 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertIn("MCP_DEPLOYMENT_MODE=login_flow", env_text)
         self.assertIn("NEXTCLOUD_OIDC_CLIENT_ID=", env_text)
         self.assertIn("NEXTCLOUD_OIDC_CLIENT_SECRET=", env_text)
+        self.assertIn("CIMD_ALLOWED_HOSTS=opencode.ai", env_text)
+        self.assertNotIn("ENABLE_DCR=true", env_text)
         self.assertIn("TOKEN_ENCRYPTION_KEY=", env_text)
         self.assertIn("TOKEN_STORAGE_DB=/app/data/tokens.db", env_text)
         self.assertIn("NEXTCLOUD_HOST=", env_text)
         self.assertIn("NEXTCLOUD_MCP_SERVER_URL=", env_text)
         self.assertIn("MCP_GUARD_INTERNAL_TOKEN=", env_text)
-        self.assertIn("ghcr.io/cbcoutinho/nextcloud-mcp-server:v0.272.4", env_text)
+        self.assertIn("ghcr.io/cbcoutinho/nextcloud-mcp-server:0.272.4", env_text)
         self.assertNotIn("NEXTCLOUD_PASSWORD=", env_text)
         self.assertNotIn("nextcloud-mcp-server:latest", env_text)
+
+        nginx = (self.root / "deploy" / "nextcloud-mcp" / "nginx-mcp.example.conf").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("location = /.well-known/oauth-protected-resource/nextcloud-mcp", nginx)
+        self.assertIn(
+            "proxy_pass http://127.0.0.1:4051/.well-known/oauth-protected-resource;",
+            nginx,
+        )
+        self.assertIn("location = /.well-known/oauth-authorization-server/nextcloud-mcp", nginx)
+        self.assertIn(
+            "proxy_pass http://127.0.0.1:4051/.well-known/oauth-authorization-server;",
+            nginx,
+        )
+        self.assertIn("location = /nextcloud-mcp/mcp", nginx)
+        self.assertIn("proxy_pass http://127.0.0.1:4050/mcp;", nginx)
 
     def test_opencode_v2_permissions_deny_delete_and_ask_on_overwrite(self):
         template = json.loads(
@@ -317,7 +393,10 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         )
         server = template["mcp"]["servers"]["nextcloud"]
         self.assertEqual(server["type"], "remote")
-        self.assertEqual(server["url"], "http://nextcloud-mcp-guard:4050/mcp")
+        self.assertEqual(
+            server["url"],
+            "https://cloud.imcmontanai.ru/nextcloud-mcp/mcp",
+        )
         rules = {(item["action"], item["effect"]) for item in template["permissions"]}
         self.assertIn(("nextcloud_nc_webdav_read_file", "allow"), rules)
         self.assertIn(("nextcloud_nc_webdav_list_directory", "allow"), rules)
@@ -355,6 +434,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
 
     def test_sync_script_does_not_overwrite_secrets_or_token_db(self):
         script = self.root / "deploy" / "nextcloud-mcp" / "sync-nextcloud-mcp.sh"
+        self.assertIn('chown 1000:0 "$NEXTCLOUD_MCP_ROOT/data"', script.read_text(encoding="utf-8"))
         with __import__("tempfile").TemporaryDirectory() as raw:
             dest = Path(raw) / "opt-mcp"
             dest.mkdir()

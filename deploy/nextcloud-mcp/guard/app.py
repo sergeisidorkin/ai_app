@@ -242,9 +242,9 @@ def proxy_upstream(handler: BaseHTTPRequestHandler, body: bytes) -> None:
         except OSError:
             pass
     handler.send_response(response.status)
-    hop = {"transfer-encoding", "connection", "keep-alive"}
-    if streaming:
-        hop.add("content-length")
+    # BaseHTTPRequestHandler adds its own Content-Length on buffered
+    # replies. Forwarding the upstream value makes nginx reject POST /mcp.
+    hop = {"transfer-encoding", "connection", "keep-alive", "content-length"}
     for key, value in response.getheaders():
         if key.lower() in hop:
             continue

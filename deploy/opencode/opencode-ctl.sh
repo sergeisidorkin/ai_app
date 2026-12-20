@@ -284,6 +284,7 @@ PY
   docker run -d \
     --name "$name" \
     --network "$PUBLISH_NETWORK" \
+    --add-host "cloud.imcmontanai.ru:host-gateway" \
     --restart unless-stopped \
     --memory 2g \
     --memory-swap 2g \
