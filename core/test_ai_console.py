@@ -365,6 +365,7 @@ class AiConsoleDeployFilesTests(SimpleTestCase):
         self.assertIn("OPENCODE-PUB-FWD", firewall)
         self.assertIn("RELATED,ESTABLISHED", firewall)
         self.assertIn("-j DROP", firewall)
+        self.assertIn("-p tcp --dport 443 -j RETURN", firewall)
         self.assertNotIn("docker network rm opencode-llm", firewall)
         sync = (self.root / "deploy" / "opencode" / "sync-opencode.sh").read_text(encoding="utf-8")
         self.assertIn("opencode-publish-firewall.sh", sync)

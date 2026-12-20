@@ -53,7 +53,11 @@ install_family() {
   "$ipt" -F "$IN_CHAIN"
   # Replies to host connections, including docker-proxy / published ports.
   "$ipt" -A "$IN_CHAIN" -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
-  # Consoles must not start connections to host services.
+  # MCP OAuth discovery uses the public issuer on host nginx :443.
+  # RFC 8414 requires that issuer to match the metadata URL, so the console
+  # must reach host TLS. Internet forward stays dropped.
+  "$ipt" -A "$IN_CHAIN" -p tcp --dport 443 -j RETURN
+  # Consoles must not start connections to other host services.
   "$ipt" -A "$IN_CHAIN" -j DROP
 
   ensure_jump "$ipt" DOCKER-USER -i "$PUBLISH_BRIDGE" -j "$FWD_CHAIN"

@@ -25,13 +25,13 @@ OpenCode containers call only `http://nextcloud-mcp-guard:4050/mcp`.
 The upstream server is published on `127.0.0.1:4051` for the browser
 OAuth / Login Flow callback. Direct MCP access from a console to
 `nextcloud-mcp` is closed by Docker networks.
-Personal consoles cannot open new connections to host nginx: the publish
-firewall drops that traffic. The guard therefore rewrites OAuth discovery
-and token URLs to `http://nextcloud-mcp-guard:4050`, while the browser
-authorization page stays on `https://cloud.imcmontanai.ru/nextcloud-mcp`.
-Host `/etc/hosts` still maps `cloud.imcmontanai.ru` to `127.0.0.1`, so
-`opencode-ctl.sh` starts each console with
-`--add-host cloud.imcmontanai.ru:host-gateway`.
+MCP file tools stay on the internal guard. OAuth discovery uses the
+public issuer `https://cloud.imcmontanai.ru/nextcloud-mcp`, because
+RFC 8414 requires that issuer to match the metadata URL. Host
+`/etc/hosts` maps that name to `127.0.0.1`, so `opencode-ctl.sh` starts
+each console with `--add-host cloud.imcmontanai.ru:host-gateway`, and
+the publish firewall allows console connections to host TCP 443.
+Internet forward from the publish bridge stays dropped.
 
 The guard proxies read tools. Mutating tools ask Django:
 
