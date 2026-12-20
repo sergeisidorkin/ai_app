@@ -2478,6 +2478,9 @@ class LiteLLMDeployFilesTests(SimpleTestCase):
             self.assertEqual(generated.read_text(encoding="utf-8"), "model_list: []\n# generated\n")
             self.assertTrue((dest / "refresh-model-inventory.py").is_file())
             self.assertTrue((dest / "console-models-ctl.sh").is_file())
+            ctl = (dest / "console-models-ctl.sh").read_text(encoding="utf-8")
+            self.assertIn('ENV_FILE="$LITELLM_ENV_FILE"', ctl)
+            self.assertIn('LITELLM_ENV_FILE="${LITELLM_ENV_FILE:-$ROOT_DIR/litellm.env}"', ctl)
 
 
 class LiteLLMProductionSettingsTests(SimpleTestCase):

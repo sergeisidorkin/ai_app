@@ -30,14 +30,17 @@ fi
 APP_USER="${APP_USER:-sergei}"
 REPO_DIR="${REPO_DIR:-/home/sergei/ai_appdir/ai_app}"
 VENV_PYTHON="${VENV_PYTHON:-/home/sergei/ai_appdir/ai_appenv/bin/python}"
-ENV_FILE="${ENV_FILE:-/home/sergei/ai_appdir/env/prod.env}"
+# Django prod.env and LiteLLM litellm.env are different files. Never reuse
+# ENV_FILE for the gateway: console-models.env and prod.env may export it.
+DJANGO_ENV_FILE="${DJANGO_ENV_FILE:-${ENV_FILE:-/home/sergei/ai_appdir/env/prod.env}}"
+LITELLM_ENV_FILE="${LITELLM_ENV_FILE:-$ROOT_DIR/litellm.env}"
 INVENTORY="${INVENTORY:-$ROOT_DIR/model-inventory.json}"
 SEED_FILE="${SEED_FILE:-$ROOT_DIR/console-model-seed.json}"
 CONFIG_FILE="${CONFIG_FILE:-$ROOT_DIR/litellm-config.yaml}"
 STAMP_FILE="${STAMP_FILE:-$ROOT_DIR/.ai-app-console-catalog.generated}"
 
 run_django() {
-  if [[ ! -x "$VENV_PYTHON" || ! -d "$REPO_DIR" || ! -f "$ENV_FILE" ]]; then
+  if [[ ! -x "$VENV_PYTHON" || ! -d "$REPO_DIR" || ! -f "$DJANGO_ENV_FILE" ]]; then
     echo "console-models-ctl: Django runtime is missing" >&2
     return 1
   fi
@@ -45,7 +48,7 @@ run_django() {
     DJANGO_SETTINGS_MODULE=settings \
     DJANGO_ENV="${DJANGO_ENV:-prod}" \
     READ_DOTENV=False \
-    ENV_FILE="$ENV_FILE" \
+    ENV_FILE="$DJANGO_ENV_FILE" \
     PYTHONPATH="$REPO_DIR" \
     CONSOLE_MODELS_INVENTORY="$INVENTORY" \
     CONSOLE_MODELS_SEED="$SEED_FILE" \
@@ -57,12 +60,12 @@ run_django() {
       cd "$2"
       shift 2
       exec "$@"
-    ' bash "$ENV_FILE" "$REPO_DIR" "$VENV_PYTHON" -m django "$@"
+    ' bash "$DJANGO_ENV_FILE" "$REPO_DIR" "$VENV_PYTHON" -m django "$@"
 }
 
 refresh() {
   python3 "$ROOT_DIR/refresh-model-inventory.py" \
-    --env-file "$ROOT_DIR/litellm.env" \
+    --env-file "$LITELLM_ENV_FILE" \
     --inventory "$INVENTORY"
 }
 
@@ -87,7 +90,8 @@ publish_and_reload() {
   chmod 644 "$CONFIG_FILE" "$STAMP_FILE" 2>/dev/null || true
   if echo "$out" | grep -q 'LITELLM_CATALOG_CHANGED=1'; then
     if [[ -x "$ROOT_DIR/litellm-up.sh" ]]; then
-      RECREATE_PROXY=1 bash "$ROOT_DIR/litellm-up.sh"
+      ROOT_DIR="$ROOT_DIR" ENV_FILE="$LITELLM_ENV_FILE" RECREATE_PROXY=1 \
+        bash "$ROOT_DIR/litellm-up.sh"
     fi
   fi
   run_django sync_console_key_models

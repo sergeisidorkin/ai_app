@@ -259,14 +259,42 @@ class ConsoleGatewayModelAdminTests(TestCase):
         stale.enabled = True
         stale.save(update_fields=["enabled"])
         self.client.force_login(self.superuser)
-        with patch("core.admin.publish_console_catalog", return_value=""):
-            response = self.client.post(
-                f"/admin/core/consolegatewaymodel/{stale.pk}/change/",
-                {"enabled": "on", "_save": "Save"},
-            )
+        with patch("core.admin.publish_console_catalog", return_value="") as publish:
+            with self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(
+                    f"/admin/core/consolegatewaymodel/{stale.pk}/change/",
+                    {"enabled": "on", "_save": "Save"},
+                )
         self.assertEqual(response.status_code, 302)
         stale.refresh_from_db()
         self.assertFalse(stale.enabled)
+        publish.assert_called()
+
+    def test_admin_publish_waits_until_the_transaction_commits(self):
+        row = ConsoleGatewayModel.objects.create(
+            alias="Qwen/Qwen3.5-9B",
+            provider="siliconflow",
+            upstream_id="Qwen/Qwen3.5-9B",
+            enabled=False,
+            present=True,
+            input_cost_per_token=0.0000001,
+            output_cost_per_token=0.0000002,
+        )
+        self.client.force_login(self.superuser)
+        with patch("core.admin.publish_console_catalog", return_value="") as publish:
+            with self.captureOnCommitCallbacks(execute=False) as callbacks:
+                response = self.client.post(
+                    f"/admin/core/consolegatewaymodel/{row.pk}/change/",
+                    {"enabled": "on", "_save": "Save"},
+                )
+            self.assertEqual(response.status_code, 302)
+            publish.assert_not_called()
+            self.assertTrue(callbacks)
+            for callback in callbacks:
+                callback()
+            publish.assert_called()
+        row.refresh_from_db()
+        self.assertTrue(row.enabled)
 
     def test_key_allow_list_uses_enabled_present_models(self):
         ConsoleGatewayModel.objects.create(

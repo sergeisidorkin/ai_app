@@ -236,7 +236,7 @@ jobs:
 APP_USER=${app_user}
 REPO_DIR=${REPO_DIR}
 VENV_PYTHON=${VENV_DIR}/bin/python
-ENV_FILE=${ENV_PATH_FILE}
+DJANGO_ENV_FILE=${ENV_PATH_FILE}
 DJANGO_ENV=${DJANGO_ENV:-prod}
 EOF
                 sudo chmod 644 "$LITELLM_ROOT/console-models.env"

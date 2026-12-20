@@ -1,6 +1,7 @@
 from django.contrib import admin, messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import transaction
 
 from core.ai_console.service import (
     AiConsoleError,
@@ -313,10 +314,13 @@ class ConsoleGatewayModelAdmin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
 
     def _publish(self, request):
-        try:
-            publish_console_catalog()
-        except ConsoleModelsError as exc:
-            self.message_user(request, str(exc), level=messages.ERROR)
+        def _run():
+            try:
+                publish_console_catalog()
+            except ConsoleModelsError as exc:
+                self.message_user(request, str(exc), level=messages.ERROR)
+
+        transaction.on_commit(_run)
 
     def response_change(self, request, obj):
         self._publish(request)
