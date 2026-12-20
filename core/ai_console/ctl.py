@@ -79,6 +79,11 @@ def container_is_running(user_id: int) -> bool:
     return str(container_status(user_id).get("state") or "") == "running"
 
 
+def container_is_ready(user_id: int) -> bool:
+    body = container_status(user_id)
+    return str(body.get("state") or "") == "running" and bool(body.get("current"))
+
+
 def list_drafts(user_id: int) -> list[str]:
     raw = run_ctl(["list-drafts", str(int(user_id))], timeout=15).strip() or "[]"
     try:

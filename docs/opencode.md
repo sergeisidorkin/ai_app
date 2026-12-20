@@ -57,7 +57,9 @@ After merge to `main`, `.github/workflows/deploy.yml`:
 - enables `opencode-idle-reaper.timer`
 
 No user container is started until a console request calls
-`opencode-ctl.sh ensure`.
+`opencode-ctl.sh ensure`. A running console keeps the image it was
+started from. After Deploy rebuilds `imc-opencode:2.6.4`, the next
+console open recreates that container from the new image.
 
 ## Remaining one-time checks
 

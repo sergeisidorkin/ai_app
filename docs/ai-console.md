@@ -16,7 +16,8 @@ Gunicorn never receives the Docker socket. Wake and stop go through
 Project folders are mounted read-only and only when
 `user_can_use_workspace(user, workspace)` is true. Opening the console
 or a later `auth_request` rebuilds that mount set when membership
-changes. A stopped container or a stale mount set returns 403 from the
+changes. A stopped container, a container started from an older image,
+or a stale mount set returns 403 from the
 auth check, and nginx sends the browser to the wake page. Drafts stay in
 `/workspace/drafts` and can be uploaded to Nextcloud
 `99_AI_Черновики/<username>/`.

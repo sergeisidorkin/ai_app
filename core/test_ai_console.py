@@ -19,7 +19,13 @@ from django.core.management.base import CommandError
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 
 from core.ai_console.crypto import decrypt_secret, encrypt_secret
-from core.ai_console.service import AiConsoleError, reissue_console_key, restore_console_access, sync_console_budget
+from core.ai_console.service import (
+    AiConsoleError,
+    ensure_console_running,
+    reissue_console_key,
+    restore_console_access,
+    sync_console_budget,
+)
 from core.ai_console.views import safe_next_path
 from core.ai_console.projects import allowed_project_descriptors, projects_digest
 from core.ai_console.tickets import dumps_console_cookie
@@ -85,7 +91,7 @@ class PersonalAiConsoleAuthTests(TestCase):
         console.mounted_projects_digest = projects_digest(allowed_project_descriptors(user))
         console.save(update_fields=["mounted_projects_digest"])
 
-    @patch("core.ai_console.views.container_is_running", return_value=True)
+    @patch("core.ai_console.views.container_is_ready", return_value=True)
     @patch("core.ai_console.views.touch_console")
     def test_auth_request_returns_only_own_port_and_password(self, _touch, _running):
         self._mark_mounts_current(self.console_a, self.user_a)
@@ -106,7 +112,7 @@ class PersonalAiConsoleAuthTests(TestCase):
         expected_b = "Basic " + base64.b64encode(b"opencode:password-b").decode("ascii")
         self.assertEqual(response_b["X-Upstream-Auth"], expected_b)
 
-    @patch("core.ai_console.views.container_is_running", return_value=True)
+    @patch("core.ai_console.views.container_is_ready", return_value=True)
     def test_auth_request_rejects_missing_internal_header(self, _running):
         client = Client()
         client.cookies["ai_console_session"] = dumps_console_cookie(
@@ -130,12 +136,19 @@ class PersonalAiConsoleAuthTests(TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertFalse(response.has_header("X-Upstream-Auth"))
 
-    @patch("core.ai_console.views.container_is_running", return_value=False)
+    @patch("core.ai_console.views.container_is_ready", return_value=False)
     def test_asleep_container_returns_403(self, _running):
         response = self._auth(self.user_a)
         self.assertEqual(response.status_code, 403)
 
-    @patch("core.ai_console.views.container_is_running", return_value=True)
+    @patch("core.ai_console.views.container_is_ready", return_value=False)
+    def test_stale_image_returns_403(self, _ready):
+        self._mark_mounts_current(self.console_a, self.user_a)
+        response = self._auth(self.user_a)
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(response.has_header("X-Upstream-Port"))
+
+    @patch("core.ai_console.views.container_is_ready", return_value=True)
     def test_stale_project_mounts_return_403(self, _running):
         self.console_a.mounted_projects_digest = "stale"
         self.console_a.save(update_fields=["mounted_projects_digest"])
@@ -228,14 +241,14 @@ class PersonalAiConsoleWakePageTests(TestCase):
         _console(user, 5, "password-wake")
         client = Client()
         client.force_login(user)
-        with patch("core.ai_console.views.container_is_running", return_value=False):
+        with patch("core.ai_console.views.container_is_ready", return_value=False):
             response = client.get("/ai-console/")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'var nextPath = "/";')
         self.assertNotContains(response, "var nextPath = /;")
 
     @patch("core.ai_console.views.issue_handoff_nonce", return_value="nonce")
-    @patch("core.ai_console.views.container_is_running", return_value=True)
+    @patch("core.ai_console.views.container_is_ready", return_value=True)
     def test_running_console_with_stale_mounts_shows_wake_page(self, _running, _nonce):
         user = _staff("console-stale@example.com")
         console = _console(user, 6, "password-stale")
@@ -247,6 +260,36 @@ class PersonalAiConsoleWakePageTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Запускаем вашу персональную консоль ИИ")
         _nonce.assert_not_called()
+
+
+@override_settings(**CONSOLE_SETTINGS)
+class PersonalAiConsoleImageRefreshTests(TestCase):
+    @patch("core.ai_console.service.touch_console")
+    @patch("core.ai_console.service.sync_mounts")
+    @patch("core.ai_console.service.ensure_container")
+    @patch("core.ai_console.service.container_is_ready", return_value=False)
+    def test_wake_recreates_console_started_from_an_older_image(
+        self, _ready, ensure_container, sync_mounts, _touch
+    ):
+        user = _staff("console-image@example.com")
+        console = _console(user, 4, "password-image")
+        result = ensure_console_running(user)
+        self.assertEqual(result.pk, console.pk)
+        ensure_container.assert_called_once()
+        sync_mounts.assert_not_called()
+
+    @patch("core.ai_console.service.touch_console")
+    @patch("core.ai_console.service.sync_mounts")
+    @patch("core.ai_console.service.ensure_container")
+    @patch("core.ai_console.service.container_is_ready", return_value=True)
+    def test_wake_keeps_console_already_on_the_current_image(
+        self, _ready, ensure_container, sync_mounts, _touch
+    ):
+        user = _staff("console-current@example.com")
+        _console(user, 9, "password-current")
+        ensure_console_running(user)
+        sync_mounts.assert_called_once()
+        ensure_container.assert_not_called()
 
 
 class AiConsoleNextPathTests(SimpleTestCase):
@@ -291,6 +334,11 @@ class AiConsoleDeployFilesTests(SimpleTestCase):
         self.assertIn("opencode-brand-proxy", entrypoint)
         self.assertIn("IMC Montan AI", overlay)
         self.assertIn("imc-opencode-wordmark-cover", overlay)
+        self.assertIn("#ffffff", overlay)
+        self.assertIn("#161616", overlay)
+        self.assertIn("Хронология", overlay)
+        self.assertIn('[role="listbox"]', overlay)
+        self.assertNotIn("--bg-surface", overlay)
         self.assertTrue((self.root / "deploy" / "opencode" / "branding" / "favicon-32.png").is_file())
         self.assertTrue((self.root / "deploy" / "opencode" / "branding" / "favicon.svg").is_file())
 

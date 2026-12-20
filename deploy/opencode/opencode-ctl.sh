@@ -366,12 +366,13 @@ cmd_status() {
   local name
   name="$(container_name "$1")"
   if [[ "$DRY_RUN" == "1" ]]; then
-    printf '{"state":"stopped","mem_mb":0,"uptime_sec":0}\n'
+    printf '{"state":"stopped","mem_mb":0,"uptime_sec":0,"current":false}\n'
     return 0
   fi
-  python3 - "$name" <<'PY'
+  python3 - "$name" "${IMAGE_NAME}:${IMAGE_TAG}" <<'PY'
 import json, subprocess, sys, time
 name = sys.argv[1]
+image_ref = sys.argv[2]
 try:
     raw = subprocess.check_output(
         ["docker", "inspect", name],
@@ -379,10 +380,21 @@ try:
         text=True,
     )
 except subprocess.CalledProcessError:
-    print(json.dumps({"state": "stopped", "mem_mb": 0, "uptime_sec": 0}))
+    print(json.dumps({"state": "stopped", "mem_mb": 0, "uptime_sec": 0, "current": False}))
     raise SystemExit(0)
 info = json.loads(raw)[0]
 running = bool(info.get("State", {}).get("Running"))
+container_image = str(info.get("Image") or "")
+current_image = ""
+try:
+    current_image = subprocess.check_output(
+        ["docker", "image", "inspect", "-f", "{{.Id}}", image_ref],
+        stderr=subprocess.DEVNULL,
+        text=True,
+    ).strip()
+except subprocess.CalledProcessError:
+    current_image = ""
+current = bool(running and container_image and current_image and container_image == current_image)
 started = info.get("State", {}).get("StartedAt") or ""
 uptime = 0
 if running and started:
@@ -416,6 +428,7 @@ print(json.dumps({
     "state": "running" if running else "stopped",
     "mem_mb": mem_mb,
     "uptime_sec": uptime,
+    "current": current,
 }))
 PY
 }
