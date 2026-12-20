@@ -1,6 +1,7 @@
 from django.contrib import admin, messages
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import transaction
 
 from core.ai_console.service import (
     AiConsoleError,
@@ -12,8 +13,9 @@ from core.ai_console.service import (
     stop_console,
     sync_console_budget,
 )
+from core.console_models import ConsoleModelsError, can_enable_model, load_seed, publish_console_catalog
 
-from .models import CloudStorageSettings, PersonalAiConsole
+from .models import CloudStorageSettings, ConsoleGatewayModel, PersonalAiConsole
 
 User = get_user_model()
 
@@ -227,3 +229,111 @@ class PersonalAiConsoleAdmin(admin.ModelAdmin):
                 reissued += 1
         if reissued:
             self.message_user(request, f"Перевыпущено ключей: {reissued}.")
+
+
+@admin.register(ConsoleGatewayModel)
+class ConsoleGatewayModelAdmin(admin.ModelAdmin):
+    list_display = (
+        "alias",
+        "provider",
+        "upstream_id",
+        "enabled",
+        "present",
+        "priced",
+        "last_seen_at",
+    )
+    list_display_links = ("alias",)
+    list_editable = ("enabled",)
+    list_filter = ("provider", "enabled", "present")
+    search_fields = ("alias", "upstream_id", "provider")
+    readonly_fields = (
+        "alias",
+        "provider",
+        "upstream_id",
+        "present",
+        "input_cost_per_token",
+        "output_cost_per_token",
+        "cache_read_input_token_cost",
+        "last_seen_at",
+        "updated_at",
+    )
+    fields = (
+        "alias",
+        "provider",
+        "upstream_id",
+        "enabled",
+        "present",
+        "input_cost_per_token",
+        "output_cost_per_token",
+        "cache_read_input_token_cost",
+        "last_seen_at",
+        "updated_at",
+    )
+    ordering = ("provider", "alias")
+
+    def has_module_permission(self, request):
+        return _superuser_only(request)
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        return self.has_module_permission(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None and not obj.present:
+            fields.append("enabled")
+        return fields
+
+    def save_model(self, request, obj, form, change):
+        seed = load_seed()
+        default_alias = str(seed.get("default_alias") or "Qwen/Qwen3.5-27B")
+        if not obj.present:
+            obj.enabled = False
+        elif obj.enabled and not can_enable_model(obj, seed):
+            obj.enabled = False
+            self.message_user(
+                request,
+                f"{obj.alias}: модель без цены нельзя включить.",
+                level=messages.ERROR,
+            )
+        elif obj.alias == default_alias and obj.present and not obj.enabled:
+            obj.enabled = True
+            self.message_user(
+                request,
+                f"{default_alias} остаётся включённой: это модель по умолчанию.",
+                level=messages.WARNING,
+            )
+        super().save_model(request, obj, form, change)
+
+    def _publish(self, request):
+        def _run():
+            try:
+                publish_console_catalog()
+            except ConsoleModelsError as exc:
+                self.message_user(request, str(exc), level=messages.ERROR)
+
+        transaction.on_commit(_run)
+
+    def response_change(self, request, obj):
+        self._publish(request)
+        return super().response_change(request, obj)
+
+    def changelist_view(self, request, extra_context=None):
+        response = super().changelist_view(request, extra_context=extra_context)
+        if request.method == "POST" and "_save" in request.POST:
+            self._publish(request)
+        return response
+
+    @admin.display(boolean=True, description="Есть цена")
+    def priced(self, obj):
+        if obj is None:
+            return False
+        return can_enable_model(obj) or obj.provider in {"deepseek", "sglang", "openrouter"}

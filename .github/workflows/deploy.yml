@@ -228,6 +228,32 @@ jobs:
                 fi
                 sudo env RECREATE_PROXY="$recreate" bash "$LITELLM_ROOT/litellm-up.sh"
                 sudo systemctl enable litellm-compose.service
+                app_user="$(systemctl show -p User --value ai_app 2>/dev/null || true)"
+                if [ -z "$app_user" ]; then
+                  app_user="sergei"
+                fi
+                sudo tee "$LITELLM_ROOT/console-models.env" >/dev/null <<EOF
+APP_USER=${app_user}
+REPO_DIR=${REPO_DIR}
+VENV_PYTHON=${VENV_DIR}/bin/python
+DJANGO_ENV_FILE=${ENV_PATH_FILE}
+DJANGO_ENV=${DJANGO_ENV:-prod}
+EOF
+                sudo chmod 644 "$LITELLM_ROOT/console-models.env"
+                sudo sed "s/^APP_USER /${app_user} /" \
+                  "$REPO_DIR/deploy/litellm/ai-app-console-models.sudoers" > /tmp/ai-app-console-models.sudoers
+                sudo visudo -cf /tmp/ai-app-console-models.sudoers
+                sudo install -m 0440 /tmp/ai-app-console-models.sudoers /etc/sudoers.d/ai-app-console-models
+                rm -f /tmp/ai-app-console-models.sudoers
+                sudo install -m 0644 \
+                  "$REPO_DIR/deploy/litellm/console-models-refresh.service" \
+                  /etc/systemd/system/console-models-refresh.service
+                sudo install -m 0644 \
+                  "$REPO_DIR/deploy/litellm/console-models-refresh.timer" \
+                  /etc/systemd/system/console-models-refresh.timer
+                sudo systemctl daemon-reload
+                sudo systemctl enable --now console-models-refresh.timer
+                sudo bash "$LITELLM_ROOT/console-models-ctl.sh" sync
               else
                 echo "LiteLLM env is missing at $LITELLM_ROOT/litellm.env — files synced, stack not started"
               fi

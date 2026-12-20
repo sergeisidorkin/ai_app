@@ -22,6 +22,8 @@ deploy/mailu/mailu.env
 deploy/mailu/certs/
 deploy/mailu/*.pem
 deploy/dsh/dsh.env
+deploy/litellm/model-inventory.json
+deploy/litellm/console-enabled-models.json
 deploy/dsh/data/
 deploy/ollama/ollama.env
 deploy/ollama/data/

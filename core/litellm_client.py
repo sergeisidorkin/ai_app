@@ -132,7 +132,15 @@ class LiteLLMClient:
             raise LiteLLMError("Не задан виртуальный ключ для удаления.")
         return self._request("POST", "/key/delete", json={"keys": [token]}, redact=(token,))
 
-    def update_key(self, key, *, max_budget=None, budget_duration=None, rpm_limit=None) -> dict[str, Any]:
+    def update_key(
+        self,
+        key,
+        *,
+        max_budget=None,
+        budget_duration=None,
+        rpm_limit=None,
+        models=None,
+    ) -> dict[str, Any]:
         token = str(key or "").strip()
         if not token:
             raise LiteLLMError("Не задан виртуальный ключ для обновления.")
@@ -143,6 +151,8 @@ class LiteLLMClient:
             payload["budget_duration"] = str(budget_duration)
         if rpm_limit not in (None, ""):
             payload["rpm_limit"] = int(rpm_limit)
+        if models is not None:
+            payload["models"] = [str(item) for item in models if str(item).strip()]
         return self._request("POST", "/key/update", json=payload, redact=(token,))
 
     def key_info(self, key) -> dict[str, Any]:

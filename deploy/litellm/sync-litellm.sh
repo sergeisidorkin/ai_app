@@ -17,6 +17,7 @@ REPO_DIR="$(cd "$1" && pwd)"
 mkdir -p "$2"
 LITELLM_ROOT="$(cd "$2" && pwd)"
 SRC="$REPO_DIR/deploy/litellm"
+GENERATED_STAMP="$LITELLM_ROOT/.ai-app-console-catalog.generated"
 
 if [[ ! -f "$SRC/docker-compose.yml" ]]; then
   echo "LITELLM_CHANGED=0"
@@ -27,13 +28,26 @@ fi
 FILES=(
   docker-compose.yml
   docker-compose.sglang.yml
-  litellm-config.yaml
   litellm-healthcheck.sh
   litellm-up.sh
   sync-litellm.sh
   litellm-compose.service.example
   litellm.env.example
+  console_model_catalog.py
+  console-model-seed.json
+  refresh-model-inventory.py
+  publish-console-models.py
+  console-models-ctl.sh
+  console-models-refresh.service
+  console-models-refresh.timer
+  ai-app-console-models.sudoers
 )
+
+# The git YAML is only a bootstrap catalog. After the first successful
+# publish, the live file is generated and must not be overwritten.
+if [[ ! -f "$GENERATED_STAMP" ]]; then
+  FILES+=(litellm-config.yaml)
+fi
 
 desired="$(
   python3 - "$SRC" "${FILES[@]}" <<'PY'
@@ -60,7 +74,12 @@ for rel in "${FILES[@]}"; do
   cp "$SRC/$rel" "$LITELLM_ROOT/$rel"
 done
 chmod 0755 "$LITELLM_ROOT/litellm-healthcheck.sh" \
-  "$LITELLM_ROOT/litellm-up.sh" "$LITELLM_ROOT/sync-litellm.sh" 2>/dev/null || true
+  "$LITELLM_ROOT/litellm-up.sh" "$LITELLM_ROOT/sync-litellm.sh" \
+  "$LITELLM_ROOT/refresh-model-inventory.py" \
+  "$LITELLM_ROOT/publish-console-models.py" \
+  "$LITELLM_ROOT/console-models-ctl.sh" 2>/dev/null || true
+chmod 0644 "$LITELLM_ROOT/console_model_catalog.py" \
+  "$LITELLM_ROOT/console-model-seed.json" 2>/dev/null || true
 
 # Never copy or replace the live secrets file.
 if [[ -f "$LITELLM_ROOT/litellm.env" ]]; then

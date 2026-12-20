@@ -91,3 +91,30 @@ class PersonalAiConsole(models.Model):
     @property
     def host_port(self) -> int:
         return 4100 + int(self.slot)
+
+
+class ConsoleGatewayModel(models.Model):
+    """One live console alias that a superuser can enable for personal consoles."""
+
+    alias = models.CharField("Алиас консоли", max_length=255, unique=True)
+    provider = models.CharField("Провайдер", max_length=32)
+    upstream_id = models.CharField("Идентификатор провайдера", max_length=255)
+    enabled = models.BooleanField("Включена для консолей", default=False)
+    present = models.BooleanField("Есть у провайдера", default=True)
+    input_cost_per_token = models.FloatField("Цена входа за токен", null=True, blank=True)
+    output_cost_per_token = models.FloatField("Цена выхода за токен", null=True, blank=True)
+    cache_read_input_token_cost = models.FloatField(
+        "Цена чтения кэша за токен",
+        null=True,
+        blank=True,
+    )
+    last_seen_at = models.DateTimeField("Последний раз в каталоге", null=True, blank=True)
+    updated_at = models.DateTimeField("Обновлено", auto_now=True)
+
+    class Meta:
+        verbose_name = "Модель консоли ИИ"
+        verbose_name_plural = "Модели консоли ИИ"
+        ordering = ("provider", "alias")
+
+    def __str__(self):
+        return self.alias

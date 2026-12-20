@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh personal console models from live provider catalogs
+After=docker.service litellm-compose.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/litellm/console-models-ctl.sh sync

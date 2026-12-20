@@ -12,8 +12,13 @@ only in `litellm.env`. Phase 1 does not publish a public nginx site.
 /opt/litellm/
   docker-compose.yml
   docker-compose.sglang.yml
-  litellm-config.yaml
+  litellm-config.yaml         # generated after the first successful publish
   litellm.env                 # manual, chmod 600 root:root
+  model-inventory.json        # non-secret live /models snapshot
+  console-model-seed.json     # first enabled set and known prices
+  refresh-model-inventory.py
+  publish-console-models.py
+  console-models-ctl.sh
   litellm-healthcheck.sh
   litellm-up.sh
   sync-litellm.sh
@@ -66,13 +71,21 @@ After merge to `main`, `.github/workflows/deploy.yml`:
 
 - copies `deploy/litellm` into `/opt/litellm` without touching `litellm.env`
   or `postgres/`
+- copies the git `litellm-config.yaml` only until the first generated catalog
+  exists
 - installs the systemd unit
 - if `litellm.env` is present, runs `litellm-up.sh` and enables the unit
+- refreshes live `/models` for SiliconFlow, Alibaba, DeepSeek, and SGLang
+- imports that inventory into Django Admin **Модели консоли ИИ**
+- publishes LiteLLM aliases that are both live and admin-enabled
+- updates each personal-console virtual key allow-list to that enabled set
 - if the file is still missing, leaves the stack stopped and continues the
   app deploy
 
-Later catalog edits in `deploy/litellm/litellm-config.yaml` ship through the
-same sync path.
+OpenRouter is queried only when `OPENROUTER_API_KEY` is present and the host
+can reach OpenRouter. A failed provider refresh keeps the last good inventory
+for that provider. New live ids start disabled. Missing ids are forced off.
+LiteLLM wildcards are not used.
 
 ## Catalog pricing
 

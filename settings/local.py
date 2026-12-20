@@ -8,6 +8,9 @@ OPENAI_ALLOWED_PREFIXES = ("gpt-4", "gpt-4o", "o4")
 
 AI_CONSOLE_CTL_SUDO = False
 AI_CONSOLE_CTL_SCRIPT = str(BASE_DIR / "deploy" / "opencode" / "opencode-ctl.sh")
+CONSOLE_MODELS_CTL_SUDO = False
+CONSOLE_MODELS_CTL_SCRIPT = str(BASE_DIR / "deploy" / "litellm" / "console-models-ctl.sh")
+CONSOLE_MODELS_INVENTORY = str(BASE_DIR / "deploy" / "litellm" / "model-inventory.json")
 AI_CONSOLE_ALLOW_DERIVED_FERNET = True
 AI_CONSOLE_COOKIE_SECURE = False
 AI_CONSOLE_COOKIE_DOMAIN = ""

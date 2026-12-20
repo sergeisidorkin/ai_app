@@ -2305,14 +2305,17 @@ class LiteLLMClientTests(SimpleTestCase):
                 return _LiteLLMFakeResponse(payload={"ok": True})
 
         client = self._client(Http())
-        client.update_key("sk-virtual-1", max_budget=12.5)
+        client.update_key("sk-virtual-1", max_budget=12.5, models=["Qwen/Qwen3.5-27B"])
         client.unblock_key("sk-virtual-1")
         client.delete_key("sk-virtual-1")
         self.assertTrue(client.health())
 
         self.assertEqual(calls[0][0], "POST")
         self.assertEqual(calls[0][1], "http://127.0.0.1:4000/key/update")
-        self.assertEqual(calls[0][2], {"key": "sk-virtual-1", "max_budget": 12.5})
+        self.assertEqual(
+            calls[0][2],
+            {"key": "sk-virtual-1", "max_budget": 12.5, "models": ["Qwen/Qwen3.5-27B"]},
+        )
         self.assertEqual(calls[1][1], "http://127.0.0.1:4000/key/unblock")
         self.assertEqual(calls[1][2], {"key": "sk-virtual-1"})
         self.assertEqual(calls[2][1], "http://127.0.0.1:4000/key/delete")
@@ -2451,6 +2454,33 @@ class LiteLLMDeployFilesTests(SimpleTestCase):
             )
             self.assertIn("LITELLM_CHANGED=0", second.stdout)
             self.assertEqual(live_env.read_text(encoding="utf-8"), "LITELLM_MASTER_KEY=keep-me\n")
+
+    def test_sync_script_keeps_generated_catalog(self):
+        script = self.root / "deploy" / "litellm" / "sync-litellm.sh"
+        with tempfile.TemporaryDirectory() as raw:
+            dest = Path(raw) / "opt-litellm"
+            dest.mkdir()
+            subprocess.run(
+                ["bash", str(script), str(self.root), str(dest)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            generated = dest / "litellm-config.yaml"
+            generated.write_text("model_list: []\n# generated\n", encoding="utf-8")
+            (dest / ".ai-app-console-catalog.generated").write_text("generated\n", encoding="utf-8")
+            subprocess.run(
+                ["bash", str(script), str(self.root), str(dest)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(generated.read_text(encoding="utf-8"), "model_list: []\n# generated\n")
+            self.assertTrue((dest / "refresh-model-inventory.py").is_file())
+            self.assertTrue((dest / "console-models-ctl.sh").is_file())
+            ctl = (dest / "console-models-ctl.sh").read_text(encoding="utf-8")
+            self.assertIn('ENV_FILE="$LITELLM_ENV_FILE"', ctl)
+            self.assertIn('LITELLM_ENV_FILE="${LITELLM_ENV_FILE:-$ROOT_DIR/litellm.env}"', ctl)
 
 
 class LiteLLMProductionSettingsTests(SimpleTestCase):
