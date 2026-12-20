@@ -116,10 +116,13 @@ def resolve_document(user, document_urls):
             "Плагин обслуживает только пространства, созданные после установки корня DSH.",
             404,
         )
-    workspace, file_key = match
+    workspace, file_key, relative = match
     if not user_can_use_workspace(user, workspace):
         raise OfficeDshError("Нет доступа к рабочему пространству этого документа.", 403)
     _require_project_cwd(workspace)
+    from nextcloud_app.mcp_guard import remember_onlyoffice_open
+
+    remember_onlyoffice_open(user, workspace, relative, file_key)
     return {
         "document_token": issue_document_token(user, workspace, file_key),
         "project_id": workspace.project_id,
@@ -129,6 +132,9 @@ def resolve_document(user, document_urls):
 
 def start_turn(user, workspace, file_key, prompt, selection, preset, client=None):
     _require_ready_member(user, workspace)
+    from nextcloud_app.mcp_guard import refresh_onlyoffice_open
+
+    refresh_onlyoffice_open(user, workspace, file_key)
     mounted = attach_project_workspace_to_dsh(workspace, preserve_on_failure=True)
     if not mounted.ok:
         raise OfficeDshError("Корень DSH не смонтирован: " + mounted.message, 502)
@@ -272,7 +278,7 @@ def _longest_ready_match(document_urls):
         if relative is None:
             continue
         file_key = hashlib.sha256(relative.encode()).hexdigest()
-        return workspace, file_key
+        return workspace, file_key, relative
     return None
 
 

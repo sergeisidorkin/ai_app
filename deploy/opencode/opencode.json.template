@@ -16,13 +16,47 @@
       }
     }
   },
+  "mcp": {
+    "servers": {
+      "nextcloud": {
+        "type": "remote",
+        "url": "http://nextcloud-mcp-guard:4050/mcp",
+        "codemode": false
+      }
+    }
+  },
   "policies": [
     { "action": "provider.use", "resource": "*", "effect": "deny" },
     { "action": "provider.use", "resource": "corporate-gateway", "effect": "allow" }
   ],
   "permissions": [
     { "action": "webfetch", "resource": "*", "effect": "deny" },
-    { "action": "websearch", "resource": "*", "effect": "deny" }
+    { "action": "websearch", "resource": "*", "effect": "deny" },
+    { "action": "nextcloud_nc_webdav_list_directory", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_read_file", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_view_image", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_download_file", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_grep_file", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_list_comments", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_list_versions", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_read_version", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_diff_versions", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_search_files", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_find_by_name", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_find_by_type", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_list_favorites", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_find_by_tag_name", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_list_trash", "resource": "*", "effect": "allow" },
+    { "action": "nextcloud_nc_webdav_write_file", "resource": "*", "effect": "ask" },
+    { "action": "nextcloud_nc_webdav_edit_file", "resource": "*", "effect": "ask" },
+    { "action": "nextcloud_nc_webdav_create_directory", "resource": "*", "effect": "ask" },
+    { "action": "nextcloud_nc_webdav_move_resource", "resource": "*", "effect": "ask" },
+    { "action": "nextcloud_nc_webdav_copy_resource", "resource": "*", "effect": "ask" },
+    { "action": "nextcloud_nc_webdav_create_comment", "resource": "*", "effect": "ask" },
+    { "action": "nextcloud_nc_webdav_restore_version", "resource": "*", "effect": "ask" },
+    { "action": "nextcloud_nc_webdav_set_version_label", "resource": "*", "effect": "ask" },
+    { "action": "nextcloud_nc_webdav_delete*", "resource": "*", "effect": "deny" },
+    { "action": "nextcloud_*delete*", "resource": "*", "effect": "deny" }
   ],
   "skills": ["/opt/imc/skills"]
 }

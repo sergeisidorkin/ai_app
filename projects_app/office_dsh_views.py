@@ -144,7 +144,12 @@ def office_dsh_start(request):
 @require_GET
 def office_dsh_turn(request, turn_id):
     try:
-        turn = turn_for_token(_bearer(request), turn_id)
+        token = _bearer(request)
+        turn = turn_for_token(token, turn_id)
+        user, workspace, file_key = read_document_token(token)
+        from nextcloud_app.mcp_guard import refresh_onlyoffice_open
+
+        refresh_onlyoffice_open(user, workspace, file_key)
         turn = refresh_turn(turn)
     except OfficeDshError as exc:
         return _json_error(exc)

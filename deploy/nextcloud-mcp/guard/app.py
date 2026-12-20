@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Thin MCP Streamable HTTP guard in front of unmodified nextcloud-mcp-server.
+
+OpenCode containers talk only to this process. Read tools are proxied.
+Mutating tools are checked against Django: delete is denied, and writes to a
+file open in OnlyOffice are blocked. Upstream sources are not modified.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import ssl
+from http.client import HTTPConnection, HTTPSConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+LISTEN_HOST = os.environ.get("MCP_GUARD_LISTEN_HOST", "0.0.0.0")
+LISTEN_PORT = int(os.environ.get("MCP_GUARD_LISTEN_PORT", "4050"))
+UPSTREAM_URL = os.environ.get("MCP_GUARD_UPSTREAM_URL", "http://nextcloud-mcp:8000").rstrip("/")
+DJANGO_URL = os.environ.get("DJANGO_INTERNAL_URL", "unix:///run/ai_app/ai_app.sock")
+GUARD_TOKEN = os.environ.get("MCP_GUARD_INTERNAL_TOKEN", "")
+DJANGO_HOST = os.environ.get("DJANGO_INTERNAL_HOST", "localhost")
+
+OPEN_DOCUMENT_MESSAGE = (
+    "Файл открыт в OnlyOffice; предложите правки в окне плагина "
+    "или сохраните новый файл-черновик."
+)
+DELETE_DENIED_MESSAGE = "Удаление файлов через персональную консоль запрещено."
+
+READ_TOOLS = frozenset(
+    {
+        "nc_webdav_list_directory",
+        "nc_webdav_read_file",
+        "nc_webdav_view_image",
+        "nc_webdav_download_file",
+        "nc_webdav_grep_file",
+        "nc_webdav_list_comments",
+        "nc_webdav_list_versions",
+        "nc_webdav_read_version",
+        "nc_webdav_diff_versions",
+        "nc_webdav_search_files",
+        "nc_webdav_find_by_name",
+        "nc_webdav_find_by_type",
+        "nc_webdav_list_favorites",
+        "nc_webdav_find_by_tag_name",
+        "nc_webdav_list_trash",
+    }
+)
+DELETE_TOOLS = frozenset({"nc_webdav_delete_resource", "nc_webdav_restore_from_trash"})
+MUTATING_TOOLS = frozenset(
+    {
+        "nc_webdav_write_file",
+        "nc_webdav_edit_file",
+        "nc_webdav_create_directory",
+        "nc_webdav_delete_resource",
+        "nc_webdav_move_resource",
+        "nc_webdav_copy_resource",
+        "nc_webdav_create_comment",
+        "nc_webdav_restore_version",
+        "nc_webdav_set_version_label",
+        "nc_webdav_restore_from_trash",
+    }
+)
+
+
+def tool_name_from_rpc(payload) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    if payload.get("method") != "tools/call":
+        return ""
+    params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    return str(params.get("name") or "")
+
+
+def tool_arguments_from_rpc(payload) -> dict:
+    if not isinstance(payload, dict):
+        return {}
+    params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    arguments = params.get("arguments")
+    return arguments if isinstance(arguments, dict) else {}
+
+
+def is_read_tool(name: str) -> bool:
+    return name in READ_TOOLS
+
+
+def is_mutating_tool(name: str) -> bool:
+    return name in MUTATING_TOOLS or name.startswith("nc_webdav_delete")
+
+
+def blocked_rpc_response(request_id, message: str) -> dict:
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "result": {
+            "content": [{"type": "text", "text": message}],
+            "isError": True,
+        },
+    }
+
+
+class UnixHTTPConnection(HTTPConnection):
+    def __init__(self, path: str, timeout: float = 5.0):
+        super().__init__("localhost", timeout=timeout)
+        self.unix_path = path
+
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(self.unix_path)
+        self.sock = sock
+
+
+def django_request(method: str, path: str, payload: dict | None = None) -> dict:
+    body = None if payload is None else json.dumps(payload).encode("utf-8")
+    headers = {
+        "Host": DJANGO_HOST,
+        "X-Forwarded-Proto": "https",
+        "X-Mcp-Guard-Token": GUARD_TOKEN,
+        "Accept": "application/json",
+    }
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if DJANGO_URL.startswith("unix://"):
+        conn = UnixHTTPConnection(DJANGO_URL[len("unix://") :], timeout=5.0)
+        conn.request(method, path, body=body, headers=headers)
+        response = conn.getresponse()
+        raw = response.read()
+        conn.close()
+        if response.status >= 400:
+            raise RuntimeError(f"django status {response.status}")
+        return json.loads(raw.decode("utf-8") or "{}")
+    request = Request(
+        DJANGO_URL.rstrip("/") + path,
+        data=body,
+        headers=headers,
+        method=method,
+    )
+    context = ssl._create_unverified_context() if DJANGO_URL.startswith("https://") else None
+    with urlopen(request, timeout=5, context=context) as response:
+        return json.loads(response.read().decode("utf-8") or "{}")
+
+
+def evaluate_with_django(tool_name: str, arguments: dict, user_hint: str = "") -> dict:
+    return django_request(
+        "POST",
+        "/_internal/nextcloud-mcp/evaluate/",
+        {
+            "tool_name": tool_name,
+            "arguments": arguments,
+            "username": user_hint,
+            "record_audit": True,
+        },
+    )
+
+
+def record_audit(tool_name: str, status: str, path: str, detail: str = "", user_hint: str = "") -> None:
+    try:
+        django_request(
+            "POST",
+            "/_internal/nextcloud-mcp/audit/",
+            {
+                "tool_name": tool_name,
+                "status": status,
+                "path": path,
+                "detail": detail,
+                "username": user_hint,
+            },
+        )
+    except Exception:
+        return
+
+
+def decide_local(tool_name: str) -> dict | None:
+    if tool_name in DELETE_TOOLS or tool_name.startswith("nc_webdav_delete"):
+        return {
+            "allowed": False,
+            "status": "denied_policy",
+            "message": DELETE_DENIED_MESSAGE,
+        }
+    if is_read_tool(tool_name) or not is_mutating_tool(tool_name):
+        return {"allowed": True, "passthrough": True, "status": "allowed", "message": ""}
+    return None
+
+
+def inspect_rpc_for_guard(payload) -> dict | None:
+    """Return a block decision, or None when the call should be proxied."""
+    name = tool_name_from_rpc(payload)
+    if not name:
+        return None
+    local = decide_local(name)
+    if local is not None and not local.get("allowed", True):
+        return local
+    if local is not None and local.get("passthrough"):
+        return None
+    arguments = tool_arguments_from_rpc(payload)
+    try:
+        decision = evaluate_with_django(name, arguments)
+    except Exception:
+        return {
+            "allowed": False,
+            "status": "error",
+            "message": OPEN_DOCUMENT_MESSAGE,
+            "path": "",
+        }
+    if decision.get("allowed"):
+        return None
+    return decision
+
+
+def proxy_upstream(handler: BaseHTTPRequestHandler, body: bytes) -> None:
+    parsed = urlparse(UPSTREAM_URL)
+    path = handler.path or "/mcp"
+    headers = {
+        key: value
+        for key, value in handler.headers.items()
+        if key.lower() not in {"host", "content-length"}
+    }
+    if parsed.scheme == "https":
+        conn = HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=120)
+    else:
+        conn = HTTPConnection(parsed.hostname, parsed.port or 80, timeout=120)
+    conn.request(handler.command, path, body=body, headers=headers)
+    response = conn.getresponse()
+    payload = response.read()
+    handler.send_response(response.status)
+    for key, value in response.getheaders():
+        if key.lower() in {"transfer-encoding", "connection"}:
+            continue
+        handler.send_header(key, value)
+    handler.send_header("Content-Length", str(len(payload)))
+    handler.end_headers()
+    handler.wfile.write(payload)
+    conn.close()
+
+
+class GuardHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format, *args):
+        return
+
+    def do_GET(self):
+        if self.path.split("?", 1)[0] in {"/health", "/healthz"}:
+            body = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        proxy_upstream(self, b"")
+
+    def do_DELETE(self):
+        proxy_upstream(self, b"")
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b""
+        payload = None
+        if body:
+            try:
+                payload = json.loads(body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                payload = None
+        decision = inspect_rpc_for_guard(payload) if payload is not None else None
+        if decision is not None:
+            name = tool_name_from_rpc(payload)
+            if decision.get("status") == "denied_policy":
+                record_audit(name, "denied_policy", str(decision.get("path") or ""), decision.get("message") or "")
+            elif decision.get("status") == "error":
+                record_audit(name, "error", str(decision.get("path") or ""), "lock check failed")
+            response = blocked_rpc_response(payload.get("id") if isinstance(payload, dict) else None, decision.get("message") or OPEN_DOCUMENT_MESSAGE)
+            raw = json.dumps(response).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        proxy_upstream(self, body)
+
+
+def serve() -> None:
+    server = ThreadingHTTPServer((LISTEN_HOST, LISTEN_PORT), GuardHandler)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    serve()

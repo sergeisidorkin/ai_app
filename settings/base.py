@@ -258,6 +258,7 @@ ENFORCE_LOGIN_EXEMPT = (
     "/o/.well-known/",
     # nginx auth_request and the one-time ticket land here without a Django session.
     "/_internal/ai-console/auth/",
+    "/_internal/nextcloud-mcp/",
     "/_auth/handoff",
     "/_auth/handoff/",
 )
@@ -512,6 +513,8 @@ AI_CONSOLE_INTERNAL_HEADER = env("AI_CONSOLE_INTERNAL_HEADER", default="X-Ai-Con
 AI_CONSOLE_INTERNAL_HEADER_VALUE = env("AI_CONSOLE_INTERNAL_HEADER_VALUE", default="1")
 AI_CONSOLE_AUTO_PROVISION_STAFF = env.bool("AI_CONSOLE_AUTO_PROVISION_STAFF", default=False)
 AI_CONSOLE_DRAFTS_NEXTCLOUD_ROOT = env("AI_CONSOLE_DRAFTS_NEXTCLOUD_ROOT", default="99_AI_Черновики")
+MCP_GUARD_INTERNAL_TOKEN = env("MCP_GUARD_INTERNAL_TOKEN", default="")
+ONLYOFFICE_OPEN_DOCUMENT_TTL = env.int("ONLYOFFICE_OPEN_DOCUMENT_TTL", default=15 * 60)
 CONSOLE_MODELS_INVENTORY = env("CONSOLE_MODELS_INVENTORY", default="/opt/litellm/model-inventory.json")
 CONSOLE_MODELS_SEED = env(
     "CONSOLE_MODELS_SEED",

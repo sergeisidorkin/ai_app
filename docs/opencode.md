@@ -33,8 +33,9 @@ hidden new-session wordmark. Brand files live in `deploy/opencode/branding`.
 The tab icon is copied from `core/static/core/icons`.
 
 Containers join the internal Docker network `opencode-llm` for
-`http://litellm:4000/v1`, and the non-internal `opencode-publish`
-network so Docker can publish only `127.0.0.1:4100-4199`.
+`http://litellm:4000/v1` and `http://nextcloud-mcp-guard:4050/mcp`,
+and the non-internal `opencode-publish` network so Docker can publish
+only `127.0.0.1:4100-4199`.
 Host firewall rules on bridge `br-opencode-pub` drop new connections
 from a console to the host, LAN, or internet, drop new forwarded
 connections into that bridge, and keep replies for published-port

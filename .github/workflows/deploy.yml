@@ -346,6 +346,44 @@ jobs:
               echo "repo deploy/opencode is missing — skip"
             fi
 
+            echo "== Nextcloud MCP and guard =="
+            # Unmodified upstream image plus the thin OnlyOffice/audit guard.
+            # Secrets stay in /opt/nextcloud-mcp/nextcloud-mcp.env.
+            # /opt/dsh is not touched. No user OpenCode container is started.
+            NEXTCLOUD_MCP_ROOT="/opt/nextcloud-mcp"
+            sudo mkdir -p "$NEXTCLOUD_MCP_ROOT/data" "$NEXTCLOUD_MCP_ROOT/guard"
+            if [ -f "$REPO_DIR/deploy/nextcloud-mcp/sync-nextcloud-mcp.sh" ]; then
+              mcp_out="$(sudo bash "$REPO_DIR/deploy/nextcloud-mcp/sync-nextcloud-mcp.sh" "$REPO_DIR" "$NEXTCLOUD_MCP_ROOT")"
+              echo "$mcp_out"
+              if [ -f "$NEXTCLOUD_MCP_ROOT/nextcloud-mcp.env" ]; then
+                if echo "$mcp_out" | grep -q 'NEXTCLOUD_MCP_CHANGED=1' \
+                  || ! sudo docker image inspect imc-nextcloud-mcp-guard:local >/dev/null 2>&1; then
+                  echo "Nextcloud MCP files changed or guard image missing — rebuild and recreate"
+                  sudo docker compose \
+                    --project-directory "$NEXTCLOUD_MCP_ROOT" \
+                    --env-file "$NEXTCLOUD_MCP_ROOT/nextcloud-mcp.env" \
+                    -f "$NEXTCLOUD_MCP_ROOT/docker-compose.yml" \
+                    up -d --build
+                else
+                  echo "Nextcloud MCP files unchanged — leave running"
+                  sudo docker compose \
+                    --project-directory "$NEXTCLOUD_MCP_ROOT" \
+                    --env-file "$NEXTCLOUD_MCP_ROOT/nextcloud-mcp.env" \
+                    -f "$NEXTCLOUD_MCP_ROOT/docker-compose.yml" \
+                    up -d
+                fi
+                sudo bash "$NEXTCLOUD_MCP_ROOT/healthcheck.sh"
+              else
+                echo "Nextcloud MCP env is missing at $NEXTCLOUD_MCP_ROOT/nextcloud-mcp.env — files synced, stack not started"
+              fi
+              if [ -f "$NEXTCLOUD_MCP_ROOT/nginx-mcp.example.conf" ]; then
+                echo "Nextcloud MCP nginx example is at $NEXTCLOUD_MCP_ROOT/nginx-mcp.example.conf"
+                echo "Host nginx OAuth callback is a one-time manual install; Deploy does not reload nginx"
+              fi
+            else
+              echo "repo deploy/nextcloud-mcp is missing — skip"
+            fi
+
             echo "== Install checklist sort worker =="
             # The worker's ExecStartPre calls /opt/dsh/dsh-healthcheck.sh.
             # Skip it until the DSH sidecar is installed.
