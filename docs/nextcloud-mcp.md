@@ -28,6 +28,11 @@ configured server URL. nginx sends `/nextcloud-mcp/mcp` to the guard on
 `127.0.0.1:4050`. Other `/nextcloud-mcp/` paths stay on the upstream
 server at `127.0.0.1:4051` for browser OAuth and Login Flow. Direct
 console access to `nextcloud-mcp` on the internal network stays closed.
+OpenCode 2.6.4 identifies itself with
+`https://opencode.ai/oauth/opencode/client.json` when the MCP
+authorization server advertises CIMD. Set `CIMD_ALLOWED_HOSTS=opencode.ai`
+in `nextcloud-mcp.env`. Leave `ENABLE_DCR` unset: Nextcloud `oidc` has no
+registration endpoint, and login_flow refuses `/oauth/register` by default.
 Host `/etc/hosts` maps `cloud.imcmontanai.ru` to `127.0.0.1`, so
 `opencode-ctl.sh` starts each console with
 `--add-host cloud.imcmontanai.ru:host-gateway`, and the publish firewall
@@ -74,7 +79,8 @@ Do not paste keys into chat.
 2. Create `/opt/nextcloud-mcp/nextcloud-mcp.env` from
    `nextcloud-mcp.env.example`. Fill `NEXTCLOUD_OIDC_CLIENT_ID`,
    `NEXTCLOUD_OIDC_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`,
-   `NEXTCLOUD_HOST`, and `MCP_GUARD_INTERNAL_TOKEN`.
+   `NEXTCLOUD_HOST`, and `MCP_GUARD_INTERNAL_TOKEN`. Keep
+   `CIMD_ALLOWED_HOSTS=opencode.ai` so the console can start MCP OAuth.
 3. Add the same `MCP_GUARD_INTERNAL_TOKEN` to gunicorn `prod.env`.
    See `deploy/nextcloud-mcp/prod.env.nextcloud-mcp.example`.
 4. Install the OAuth callback route and the host-root well-known

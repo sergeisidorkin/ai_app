@@ -360,6 +360,8 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertIn("MCP_DEPLOYMENT_MODE=login_flow", env_text)
         self.assertIn("NEXTCLOUD_OIDC_CLIENT_ID=", env_text)
         self.assertIn("NEXTCLOUD_OIDC_CLIENT_SECRET=", env_text)
+        self.assertIn("CIMD_ALLOWED_HOSTS=opencode.ai", env_text)
+        self.assertNotIn("ENABLE_DCR=true", env_text)
         self.assertIn("TOKEN_ENCRYPTION_KEY=", env_text)
         self.assertIn("TOKEN_STORAGE_DB=/app/data/tokens.db", env_text)
         self.assertIn("NEXTCLOUD_HOST=", env_text)
