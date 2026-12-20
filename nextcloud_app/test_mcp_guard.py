@@ -324,6 +324,8 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
             "proxy_pass http://127.0.0.1:4051/.well-known/oauth-authorization-server;",
             nginx,
         )
+        self.assertIn("location = /nextcloud-mcp/mcp", nginx)
+        self.assertIn("proxy_pass http://127.0.0.1:4050/mcp;", nginx)
 
     def test_opencode_v2_permissions_deny_delete_and_ask_on_overwrite(self):
         template = json.loads(
@@ -331,7 +333,10 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         )
         server = template["mcp"]["servers"]["nextcloud"]
         self.assertEqual(server["type"], "remote")
-        self.assertEqual(server["url"], "http://nextcloud-mcp-guard:4050/mcp")
+        self.assertEqual(
+            server["url"],
+            "https://cloud.imcmontanai.ru/nextcloud-mcp/mcp",
+        )
         rules = {(item["action"], item["effect"]) for item in template["permissions"]}
         self.assertIn(("nextcloud_nc_webdav_read_file", "allow"), rules)
         self.assertIn(("nextcloud_nc_webdav_list_directory", "allow"), rules)

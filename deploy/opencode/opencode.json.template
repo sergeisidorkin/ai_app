@@ -20,7 +20,7 @@
     "servers": {
       "nextcloud": {
         "type": "remote",
-        "url": "http://nextcloud-mcp-guard:4050/mcp",
+        "url": "https://cloud.imcmontanai.ru/nextcloud-mcp/mcp",
         "codemode": false
       }
     }
