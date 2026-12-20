@@ -3,8 +3,10 @@
     userToken: "",
     documentToken: "",
     turnId: "",
-    context: { selection: "", document_text: "", paragraphs: 0 },
-    origins: []
+    answer: "",
+    context: { selection: "", document_text: "", headings: "", current_paragraph: "", paragraphs: 0 },
+    origins: [],
+    pending: {}
   };
 
   function byId(id) { return document.getElementById(id); }
@@ -14,6 +16,43 @@
     if (!origin) return false;
     if (origin === window.location.origin) return true;
     return state.origins.indexOf(origin) !== -1;
+  }
+
+  function parentOrigin() {
+    try {
+      var origin = new URL(document.referrer).origin;
+      if (allowedOrigin(origin) && origin !== window.location.origin) return origin;
+    } catch (err) {}
+    return "";
+  }
+
+  function postParent(payload) {
+    var origin = parentOrigin();
+    if (!origin || !window.parent || window.parent === window) return false;
+    window.parent.postMessage(payload, origin);
+    return true;
+  }
+
+  function askParent(command, extra) {
+    return new Promise(function (resolve) {
+      var requestId = String(Date.now()) + "-" + Math.random().toString(16).slice(2);
+      var timer = window.setTimeout(function () {
+        delete state.pending[requestId];
+        resolve(null);
+      }, 4000);
+      state.pending[requestId] = function (payload) {
+        window.clearTimeout(timer);
+        resolve(payload);
+      };
+      var message = extra || {};
+      message.type = command;
+      message.request_id = requestId;
+      if (!postParent(message)) {
+        window.clearTimeout(timer);
+        delete state.pending[requestId];
+        resolve(null);
+      }
+    });
   }
 
   function api(path, options) {
@@ -39,12 +78,6 @@
     byId("log").appendChild(node);
     byId("log").scrollTop = byId("log").scrollHeight;
     return node;
-  }
-
-  function requestContext() {
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage({ type: "office-ai-capture-context" }, "*");
-    }
   }
 
   function connect() {
@@ -89,38 +122,68 @@
     return pump();
   }
 
+  function captureContext() {
+    return askParent("capture-context").then(function (payload) {
+      if (!payload) return state.context;
+      state.context = {
+        selection: String(payload.selection || ""),
+        document_text: String(payload.document_text || ""),
+        headings: String(payload.headings || ""),
+        current_paragraph: String(payload.current_paragraph || ""),
+        paragraphs: Number(payload.paragraphs || 0)
+      };
+      setStatus("Контекст открытого документа обновлён (" + state.context.paragraphs + " абзацев + выделение).");
+      return state.context;
+    });
+  }
+
   function send(preset) {
-    if (!state.documentToken) {
-      setStatus("Сначала подключите документ.");
+    if (!state.userToken) {
+      setStatus("Сначала нажмите «Подключить» и войдите как сотрудник.");
       return;
     }
-    requestContext();
-    var prompt = byId("prompt").value;
-    api("/office/ai/turns/", {
-      token: state.documentToken,
-      body: {
-        prompt: prompt,
-        preset: preset || "",
-        selection: state.context.selection || "",
-        document_text: state.context.document_text || ""
-      }
-    }).then(function (payload) {
-      if (!payload.ok) throw new Error(payload.error || "Запрос не принят.");
-      state.turnId = payload.turn_id;
-      addMessage(prompt || preset || "Запрос", "user");
-      var answer = addMessage("");
-      setStatus("Контекст открытого документа обновлён (" + (state.context.paragraphs || 0) + " абзацев + выделение).");
-      return fetch("/office/ai/stream/" + state.turnId + "/", {
-        method: "GET",
-        headers: { Authorization: "Bearer " + state.documentToken },
-        credentials: "same-origin"
-      }).then(function (response) {
-        if (!response.ok) throw new Error("Поток ответа недоступен.");
-        return readSse(response, function (event) {
-          if (event.type === "delta") answer.textContent += event.text || "";
-          if (event.type === "status") setStatus(event.text || "");
-          if (event.type === "error") setStatus(event.error || "Ошибка");
-          if (event.type === "done") setStatus("Готово.");
+    var start = state.documentToken
+      ? Promise.resolve()
+      : askParent("get-document-urls").then(function (payload) {
+          return resolveDocument((payload && payload.document_urls) || []);
+        });
+    start.then(captureContext).then(function () {
+      var prompt = byId("prompt").value;
+      return api("/office/ai/turns/", {
+        token: state.documentToken,
+        body: {
+          prompt: prompt,
+          preset: preset || "",
+          selection: state.context.selection || "",
+          document_text: state.context.document_text || "",
+          headings: state.context.headings || "",
+          current_paragraph: state.context.current_paragraph || ""
+        }
+      }).then(function (payload) {
+        if (!payload.ok) throw new Error(payload.error || "Запрос не принят.");
+        state.turnId = payload.turn_id;
+        state.answer = "";
+        addMessage(prompt || preset || "Запрос", "user");
+        var answer = addMessage("");
+        return fetch("/office/ai/stream/" + state.turnId + "/", {
+          method: "GET",
+          headers: { Authorization: "Bearer " + state.documentToken },
+          credentials: "same-origin"
+        }).then(function (response) {
+          if (!response.ok) throw new Error("Поток ответа недоступен.");
+          return readSse(response, function (event) {
+            if (event.type === "delta") {
+              state.answer += event.text || "";
+              answer.textContent = state.answer;
+            }
+            if (event.type === "status") setStatus(event.text || "");
+            if (event.type === "error") setStatus(event.error || "Ошибка");
+            if (event.type === "done") {
+              state.answer = event.answer || state.answer;
+              answer.textContent = state.answer;
+              setStatus("Готово.");
+            }
+          });
         });
       });
     }).catch(function (err) {
@@ -128,26 +191,48 @@
     });
   }
 
+  function apply(mode) {
+    if (!state.answer) {
+      setStatus("Сначала дождитесь ответа.");
+      return;
+    }
+    askParent("apply-edit", {
+      text: state.answer,
+      mode: mode,
+      selection: state.context.selection || ""
+    }).then(function () {
+      setStatus(mode === "review" ? "Правка вставлена в режиме рецензирования." : "Правка вставлена в документ.");
+    });
+  }
+
   window.addEventListener("message", function (event) {
     if (!allowedOrigin(event.origin)) return;
     var data = event.data || {};
+    if (data.request_id && state.pending[data.request_id]) {
+      var done = state.pending[data.request_id];
+      delete state.pending[data.request_id];
+      done(data);
+    }
     if (data.type === "office-dsh-user" && data.token) {
       state.userToken = data.token;
       setStatus("Панель подключена.");
     }
     if (data.type === "office-ai-document") {
       if (data.token) state.userToken = data.token;
-      resolveDocument(data.document_urls || []).catch(function (err) {
-        setStatus(err.message || "Ошибка");
-      });
+      if (state.userToken) {
+        resolveDocument(data.document_urls || []).catch(function (err) {
+          setStatus(err.message || "Ошибка");
+        });
+      }
     }
     if (data.type === "office-ai-context") {
       state.context = {
         selection: String(data.selection || ""),
         document_text: String(data.document_text || ""),
+        headings: String(data.headings || ""),
+        current_paragraph: String(data.current_paragraph || ""),
         paragraphs: Number(data.paragraphs || 0)
       };
-      setStatus("Контекст открытого документа обновлён (" + state.context.paragraphs + " абзацев + выделение).");
     }
   });
 
@@ -162,9 +247,12 @@
       if (!state.turnId || !state.documentToken) return;
       api("/office/ai/turns/" + state.turnId + "/cancel/", { token: state.documentToken });
     });
+    byId("review").addEventListener("click", function () { apply("review"); });
+    byId("replace").addEventListener("click", function () { apply("replace"); });
+    byId("insert").addEventListener("click", function () { apply("insert"); });
     Array.prototype.forEach.call(document.querySelectorAll("[data-preset]"), function (button) {
       button.addEventListener("click", function () { send(button.getAttribute("data-preset")); });
     });
-    requestContext();
+    askParent("get-document-urls");
   });
 })();

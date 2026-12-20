@@ -86,6 +86,12 @@ esac
 mkdir -p "$host_root" "$dest"
 chmod 711 "$host_root"
 if mountpoint -q "$dest"; then
+  # Personal consoles keep only a read-only davfs mount. A leftover RW mount
+  # is remounted read-only; DSH mounts are a different host path and stay untouched.
+  opts="$(findmnt -n -o OPTIONS --target "$dest" 2>/dev/null || true)"
+  if [[ ",$opts," != *",ro,"* ]]; then
+    mount -o remount,ro "$dest" || fail "personal console project mount must be read-only"
+  fi
   printf 'HOST_MOUNT=%s\n' "$dest"
   exit 0
 fi

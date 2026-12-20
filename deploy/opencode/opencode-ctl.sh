@@ -241,6 +241,7 @@ start_container() {
   local -a mounts=()
   while IFS=$'\t' read -r project_id bind_name; do
     [[ -n "$project_id" ]] || continue
+    # Personal consoles never bind a project read-write. Writes go through MCP.
     mounts+=(-v "$ROOT_DIR/project-mounts-ro/${project_id}:/projects/${bind_name}:ro")
   done < <(python3 - "$descriptor" <<'PY'
 import json, re, sys

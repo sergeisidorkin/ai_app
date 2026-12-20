@@ -2,15 +2,19 @@
 
 Phase 2 Django bridge from the OnlyOffice panel to the staff user's
 personal OpenCode console. `/opt/dsh` stays the shared report-check
-backend. The current plugin still calls `/office/dsh/*` until PR-7.
+backend.
+
+The plugin in `onlyoffice/ai-panel/` is a thin JS bridge. It loads
+`/office/ai-panel-ui/` in an iframe, accepts `postMessage` only from
+`https://imcmontanai.ru` or `http://127.0.0.1:8000`, captures the live
+document, and applies edits with track revisions.
 
 ## Flags
 
-- `OFFICE_AI_OPENCODE_ENABLED` defaults to `false`. While it is off,
-  `/office/ai/*` returns 404 and the old `/office/dsh/*` routes keep
-  working.
-- `OFFICE_DSH_ENABLED` defaults to `true`. Turn it off only to hide the
-  legacy DSH bridge.
+- `OFFICE_AI_OPENCODE_ENABLED` defaults to `true` after the plugin switch.
+  Turn it off to hide `/office/ai/*`.
+- `OFFICE_DSH_ENABLED` defaults to `true`. The old `/office/dsh/*` routes
+  stay available for rollback.
 
 ## URLs
 
@@ -23,20 +27,25 @@ backend. The current plugin still calls `/office/dsh/*` until PR-7.
 The live snapshot is stored at
 `/opt/opencode/users/u-<user_id>/live-context/<file_key>.md` and is
 visible in the container as `/home/opencode/live-context/<file_key>.md`.
-Gunicorn writes that file through `opencode-ctl.sh write-live-context`,
-because the user directory is owned by the container UID.
+
+Personal consoles keep read-only project mounts. Writes go through
+Nextcloud MCP. `/opt/dsh` mounts are not changed.
 
 ## What Deploy installs
 
-After merge to `main`, Deploy runs the `OfficeAiChat` migration and
-copies `write-live-context.py` with the other OpenCode host files.
+After merge to `main`, Deploy runs migrations, copies OpenCode host
+files, and runs `deploy/onlyoffice/install-plugins.sh`. That script
+installs the new Project panel GUID and removes the previous one.
 Deploy does not reload nginx and does not change `/opt/dsh`.
 
 ## Remaining one-time checks
 
-1. Leave `OFFICE_AI_OPENCODE_ENABLED` off until the PR-7 plugin switch.
-2. If the live `imcmontanai.ru` site still buffers `/`, add the
+1. If the live `imcmontanai.ru` site still buffers `/`, add the
    `/office/ai/` location from `deploy/nginx.ai_app.example` with
    `proxy_buffering off` and reload nginx once.
-3. SSE answers can last longer than the current gunicorn timeout of
-   120 seconds. Raise that timeout before turning the bridge on.
+2. SSE answers can last longer than the current gunicorn timeout of
+   120 seconds. Raise that timeout before relying on long answers.
+3. After Deploy, close the OnlyOffice document and open it again so the
+   new plugin GUID is loaded.
+4. Confirm personal console project mounts are read-only. A leftover
+   writable mount is remounted read-only the next time the console starts.

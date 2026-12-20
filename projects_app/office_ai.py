@@ -89,7 +89,18 @@ def resolve_office_document(user, document_urls):
     return resolved
 
 
-def start_turn(user, workspace, file_key, prompt, selection, preset, document_text, client=None):
+def start_turn(
+    user,
+    workspace,
+    file_key,
+    prompt,
+    selection,
+    preset,
+    document_text,
+    client=None,
+    headings="",
+    current_paragraph="",
+):
     require_office_ai()
     if not user_can_use_workspace(user, workspace):
         raise OfficeAiError("Нет доступа к рабочему пространству этого документа.", 403)
@@ -97,7 +108,7 @@ def start_turn(user, workspace, file_key, prompt, selection, preset, document_te
         raise OfficeAiError("Токен документа не содержит файл.", 401)
     refresh_onlyoffice_open(user, workspace, file_key)
     relative = _relative_path(user, workspace.project_id, file_key)
-    live_text = _live_snapshot(relative, selection, document_text)
+    live_text = _live_snapshot(relative, selection, document_text, headings, current_paragraph)
     write_user_live_context(user.pk, file_key, live_text)
     text = build_prompt(prompt, selection, preset, file_key, relative)
     chat, _created = OfficeAiChat.objects.get_or_create(
@@ -284,7 +295,7 @@ def _reserve_running_turn(chat, text, selection, live_chars):
         raise OfficeAiError("Предыдущий запрос ещё выполняется.", 409) from exc
 
 
-def _live_snapshot(relative, selection, document_text):
+def _live_snapshot(relative, selection, document_text, headings="", current_paragraph=""):
     parts = ["# Открытый документ OnlyOffice", ""]
     if relative:
         parts.append(f"Путь: {relative}")
@@ -293,6 +304,16 @@ def _live_snapshot(relative, selection, document_text):
     if selected:
         parts.append("## Выделение")
         parts.append(selected[:200000])
+        parts.append("")
+    heading_text = (headings or "").strip()
+    if heading_text:
+        parts.append("## Заголовки")
+        parts.append(heading_text[:200000])
+        parts.append("")
+    current = (current_paragraph or "").strip()
+    if current:
+        parts.append("## Текущий абзац")
+        parts.append(current[:20000])
         parts.append("")
     body = (document_text or "").strip()
     parts.append("## Текст документа")

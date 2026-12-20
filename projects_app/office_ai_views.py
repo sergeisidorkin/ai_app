@@ -151,6 +151,8 @@ def office_ai_start(request):
             str(payload.get("selection") or ""),
             str(payload.get("preset") or ""),
             str(payload.get("document_text") or ""),
+            headings=str(payload.get("headings") or ""),
+            current_paragraph=str(payload.get("current_paragraph") or ""),
         )
     except OfficeAiError as exc:
         return _json_error(exc)
