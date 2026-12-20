@@ -406,6 +406,16 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertIn(("nextcloud_nc_webdav_delete*", "deny"), rules)
         self.assertNotIn(("nextcloud_nc_webdav_delete_resource", "allow"), rules)
         self.assertNotIn(("nextcloud_nc_webdav_delete_resource", "ask"), rules)
+        self.assertIn(("shell", "deny"), rules)
+        self.assertIn(("execute", "deny"), rules)
+        self.assertIn(("grep", "deny"), rules)
+        self.assertIn(("glob", "deny"), rules)
+        self.assertIn(("read", "deny"), rules)
+        policy_resources = {item["resource"] for item in template["policies"]}
+        self.assertIn("shell:*", policy_resources)
+        self.assertIn("execute:*", policy_resources)
+        self.assertIn("grep:*", policy_resources)
+        self.assertIn("read:/home/opencode/.local/*", policy_resources)
 
     def test_deploy_hook_syncs_stack_and_does_not_touch_dsh_or_nginx(self):
         workflow = (self.root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")

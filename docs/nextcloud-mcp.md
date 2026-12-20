@@ -53,6 +53,8 @@ registry.
 
 OpenCode V2 `permissions` in `deploy/opencode/opencode.json.template`
 allow WebDAV reads, ask before overwrite or move, and deny `delete*`.
+The same template denies shell and Code Mode and blocks reads of the
+OpenCode credential store, so a model cannot refresh the MCP OAuth token.
 
 ## What Deploy installs
 
