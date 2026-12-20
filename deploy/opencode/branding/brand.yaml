@@ -1,0 +1,4 @@
+# Personal OpenCode console identity. The container brand proxy reads this on
+# every start. Changing productName or the copied IMC favicon files and
+# rebuilding the image is enough; the OpenCode binary stays unmodified.
+productName: IMC Montan AI

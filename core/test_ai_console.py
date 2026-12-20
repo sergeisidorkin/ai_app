@@ -1,6 +1,13 @@
 import base64
+import importlib.util
+import socket
 import subprocess
+import sys
 import tempfile
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -271,6 +278,21 @@ class AiConsoleDeployFilesTests(SimpleTestCase):
         self.assertNotIn("systemctl reload nginx", workflow)
         sync = (self.root / "deploy" / "opencode" / "sync-opencode.sh").read_text(encoding="utf-8")
         self.assertIn("nginx-ai.example.conf", sync)
+        self.assertIn("branding/", sync)
+        self.assertIn("brand-proxy.py", sync)
+
+    def test_container_serves_branded_ui_without_patching_opencode(self):
+        dockerfile = (self.root / "deploy" / "opencode" / "Dockerfile").read_text(encoding="utf-8")
+        entrypoint = (self.root / "deploy" / "opencode" / "docker-entrypoint.sh").read_text(encoding="utf-8")
+        overlay = (self.root / "deploy" / "opencode" / "branding" / "overlay.js").read_text(encoding="utf-8")
+        self.assertIn("opencode-brand-proxy", dockerfile)
+        self.assertIn("/usr/local/share/opencode-brand", dockerfile)
+        self.assertIn("OPENCODE_INTERNAL_PORT", entrypoint)
+        self.assertIn("opencode-brand-proxy", entrypoint)
+        self.assertIn("IMC Montan AI", overlay)
+        self.assertIn("imc-opencode-wordmark-cover", overlay)
+        self.assertTrue((self.root / "deploy" / "opencode" / "branding" / "favicon-32.png").is_file())
+        self.assertTrue((self.root / "deploy" / "opencode" / "branding" / "favicon.svg").is_file())
 
     def test_deploy_creates_publish_network_and_keeps_llm_internal(self):
         workflow = (self.root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
@@ -629,3 +651,150 @@ class CheckAiConsoleCommandTests(TestCase):
         ):
             with self.assertRaises(CommandError):
                 call_command("check_ai_console", user_ids=[999999], stdout=StringIO())
+
+
+def _load_brand_proxy():
+    path = Path(__file__).resolve().parents[1] / "deploy" / "opencode" / "brand-proxy.py"
+    spec = importlib.util.spec_from_file_location("opencode_brand_proxy", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class OpenCodeBrandProxyTests(SimpleTestCase):
+    root = Path(__file__).resolve().parents[1]
+
+    def test_rewrite_html_brands_opencode_shell_without_head(self):
+        proxy = _load_brand_proxy()
+        html = (
+            "<!doctype html><html lang=\"en\">"
+            "<link rel=\"icon\" href=\"icons/favicon-32.png\">"
+            "<meta name=\"apple-mobile-web-app-title\" content=\"OpenCode\">"
+            "<title>OpenCode</title>"
+            "<script id=\"page\" type=\"application/json\">{\"build\":\"abc\"}</script>"
+            "</html>"
+        )
+        branded = proxy.rewrite_html(html, "IMC Montan AI")
+        self.assertIn("<title>IMC Montan AI</title>", branded)
+        self.assertIn('content="IMC Montan AI"', branded)
+        self.assertIn('href="/imc-brand/favicon-32.png"', branded)
+        self.assertIn('<script src="/imc-brand/overlay.js"></script></html>', branded)
+        self.assertIn('{"build":"abc"}', branded)
+
+    def test_proxy_rewrites_ui_and_forwards_api(self):
+        branding = self.root / "deploy" / "opencode" / "branding"
+        favicon = (branding / "favicon-32.png").read_bytes()
+        upstream_port = _free_port()
+        proxy_port = _free_port()
+
+        class Upstream(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_GET(self):
+                if self.path.startswith("/api/info"):
+                    payload = b'{"ok":true}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                if self.path.startswith("/manifest.webmanifest"):
+                    payload = b'{"name":"OpenCode","short_name":"OpenCode","icons":[{"src":"icons/icon-192.png"}]}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/manifest+json")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+                payload = (
+                    b"<!doctype html><html><title>OpenCode</title>"
+                    b"<link rel=\"icon\" href=\"icons/favicon-32.png\">"
+                    b"<script id=\"page\" type=\"application/json\">{\"build\":\"abc\"}</script>"
+                    b"</html>"
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("ETag", '"old"')
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def do_HEAD(self):
+                self.do_GET()
+
+        server = ThreadingHTTPServer(("127.0.0.1", upstream_port), Upstream)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                str(self.root / "deploy" / "opencode" / "brand-proxy.py"),
+                "--listen-host",
+                "127.0.0.1",
+                "--listen-port",
+                str(proxy_port),
+                "--upstream-host",
+                "127.0.0.1",
+                "--upstream-port",
+                str(upstream_port),
+                "--branding-dir",
+                str(branding),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{proxy_port}/", timeout=0.3) as response:
+                        html = response.read().decode("utf-8")
+                    break
+                except OSError:
+                    if proc.poll() is not None:
+                        self.fail(proc.stderr.read().decode("utf-8", "replace"))
+                    time.sleep(0.05)
+            else:
+                self.fail("brand proxy did not start")
+
+            self.assertIn("<title>IMC Montan AI</title>", html)
+            self.assertIn("/imc-brand/overlay.js", html)
+            self.assertIn('{"build":"abc"}', html)
+
+            head = urllib.request.Request(f"http://127.0.0.1:{proxy_port}/", method="HEAD")
+            with urllib.request.urlopen(head, timeout=2) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), b"")
+                self.assertGreater(int(response.headers["Content-Length"]), 0)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{proxy_port}/icons/favicon-32.png", timeout=2) as response:
+                self.assertEqual(response.read(), favicon)
+                self.assertEqual(response.headers.get_content_type(), "image/png")
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{proxy_port}/imc-brand/overlay.js", timeout=2) as response:
+                overlay = response.read().decode("utf-8")
+            self.assertIn("IMC Montan AI", overlay)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{proxy_port}/api/info", timeout=2) as response:
+                self.assertEqual(response.read(), b'{"ok":true}')
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{proxy_port}/manifest.webmanifest", timeout=2) as response:
+                manifest = response.read().decode("utf-8")
+            self.assertIn("IMC Montan AI", manifest)
+            self.assertIn("/imc-brand/icon-192.png", manifest)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            server.shutdown()
+            server.server_close()
