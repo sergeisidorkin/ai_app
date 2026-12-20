@@ -270,6 +270,64 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
             upstream.shutdown()
             upstream.server_close()
 
+    def test_post_proxy_sends_content_length_once(self):
+        guard = _load_guard_app()
+
+        class JsonUpstream(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format, *args):
+                return
+
+            def do_POST(self):
+                body = b'{"ok":true}'
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        class FakeClient:
+            command = "POST"
+            path = "/mcp"
+            headers = {}
+            close_connection = False
+
+            def __init__(self):
+                self.status = None
+                self.headers_out = []
+                self.wfile = io.BytesIO()
+
+            def send_response(self, status):
+                self.status = status
+
+            def send_header(self, key, value):
+                self.headers_out.append((key, value))
+
+            def end_headers(self):
+                return
+
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), JsonUpstream)
+        thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        thread.start()
+        previous = guard.UPSTREAM_URL
+        guard.UPSTREAM_URL = f"http://127.0.0.1:{upstream.server_address[1]}"
+        client = FakeClient()
+        try:
+            guard.proxy_upstream(client, b"{}")
+            lengths = [
+                value
+                for key, value in client.headers_out
+                if key.lower() == "content-length"
+            ]
+            self.assertEqual(client.status, 401)
+            self.assertEqual(lengths, ["11"])
+            self.assertEqual(client.wfile.getvalue(), b'{"ok":true}')
+        finally:
+            guard.UPSTREAM_URL = previous
+            upstream.shutdown()
+            upstream.server_close()
+
 class NextcloudMcpDeployConfigTests(SimpleTestCase):
     root = REPO_ROOT
 
