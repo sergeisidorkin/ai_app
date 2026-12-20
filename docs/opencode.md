@@ -41,7 +41,8 @@ to the guard. MCP OAuth uses OpenCode CIMD, so `nextcloud-mcp.env` must
 keep `CIMD_ALLOWED_HOSTS=opencode.ai`. The console denies shell and Code
 Mode, and blocks reads of the OpenCode credential store, so a model
 cannot refresh or replace the MCP OAuth token. File access goes through
-Nextcloud MCP tools; drafts stay in `/workspace/drafts`. Host firewall rules on bridge `br-opencode-pub` drop new
+Nextcloud MCP tools, including text edits of `.docx` files; drafts stay
+in `/workspace/drafts`. Host firewall rules on bridge `br-opencode-pub` drop new
 connections from a console to the LAN or internet, drop new forwarded
 connections into that bridge, allow host TCP 443 for that MCP URL, and
 keep replies for published-port traffic. LiteLLM stays reachable on

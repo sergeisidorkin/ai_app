@@ -55,6 +55,9 @@ OpenCode V2 `permissions` in `deploy/opencode/opencode.json.template`
 allow WebDAV reads, ask before overwrite or move, and deny `delete*`.
 The same template denies shell and Code Mode and blocks reads of the
 OpenCode credential store, so a model cannot refresh the MCP OAuth token.
+`nc_webdav_edit_file` on a `.docx` is applied by the guard as a text
+replacement inside the Word document, so the console can change Office
+files without a shell.
 
 ## What Deploy installs
 

@@ -11,6 +11,10 @@
         "baseURL": "http://litellm:4000/v1",
         "apiKey": "{env:LITELLM_VIRTUAL_KEY}"
       },
+      "body": {
+        "enable_thinking": false,
+        "chat_template_kwargs": { "enable_thinking": false }
+      },
       "discovery": {
         "format": "litellm"
       }
