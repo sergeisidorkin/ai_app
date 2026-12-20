@@ -25,6 +25,13 @@ OpenCode containers call only `http://nextcloud-mcp-guard:4050/mcp`.
 The upstream server is published on `127.0.0.1:4051` for the browser
 OAuth / Login Flow callback. Direct MCP access from a console to
 `nextcloud-mcp` is closed by Docker networks.
+Personal consoles cannot open new connections to host nginx: the publish
+firewall drops that traffic. The guard therefore rewrites OAuth discovery
+and token URLs to `http://nextcloud-mcp-guard:4050`, while the browser
+authorization page stays on `https://cloud.imcmontanai.ru/nextcloud-mcp`.
+Host `/etc/hosts` still maps `cloud.imcmontanai.ru` to `127.0.0.1`, so
+`opencode-ctl.sh` starts each console with
+`--add-host cloud.imcmontanai.ru:host-gateway`.
 
 The guard proxies read tools. Mutating tools ask Django:
 
@@ -69,8 +76,8 @@ Do not paste keys into chat.
    `NEXTCLOUD_HOST`, and `MCP_GUARD_INTERNAL_TOKEN`.
 3. Add the same `MCP_GUARD_INTERNAL_TOKEN` to gunicorn `prod.env`.
    See `deploy/nextcloud-mcp/prod.env.nextcloud-mcp.example`.
-4. Install the OAuth callback route from `nginx-mcp.example.conf` and
-   reload nginx once.
+4. Install the OAuth callback route and the host-root well-known
+   discovery routes from `nginx-mcp.example.conf`, then reload nginx once.
 5. Confirm the guard container can read `/run/ai_app/ai_app.sock`
    (example gunicorn unit uses group `www-data`).
 6. Start the stack once if Deploy synced files before the env existed:

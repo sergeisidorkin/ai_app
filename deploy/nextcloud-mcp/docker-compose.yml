@@ -60,6 +60,7 @@ services:
       MCP_GUARD_LISTEN_HOST: 0.0.0.0
       MCP_GUARD_LISTEN_PORT: 4050
       MCP_GUARD_UPSTREAM_URL: http://nextcloud-mcp:8000
+      MCP_GUARD_INTERNAL_URL: http://nextcloud-mcp-guard:4050
       DJANGO_INTERNAL_URL: unix:///run/ai_app/ai_app.sock
       DJANGO_INTERNAL_HOST: localhost
     extra_hosts:

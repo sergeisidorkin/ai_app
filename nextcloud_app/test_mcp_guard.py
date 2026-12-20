@@ -270,6 +270,62 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
             upstream.shutdown()
             upstream.server_close()
 
+    def test_oauth_discovery_stays_on_the_internal_guard(self):
+        guard = _load_guard_app()
+        header = (
+            'Bearer error="invalid_token", resource_metadata='
+            '"https://cloud.imcmontanai.ru/.well-known/oauth-protected-resource/nextcloud-mcp"'
+        )
+        rewritten = guard.rewrite_www_authenticate(header)
+        self.assertIn(
+            "http://nextcloud-mcp-guard:4050/.well-known/oauth-protected-resource",
+            rewritten,
+        )
+        self.assertNotIn("cloud.imcmontanai.ru", rewritten)
+        metadata = guard.rewrite_oauth_metadata(
+            json.dumps(
+                {
+                    "resource": "https://cloud.imcmontanai.ru/nextcloud-mcp/mcp",
+                    "authorization_servers": [
+                        "https://cloud.imcmontanai.ru/nextcloud-mcp"
+                    ],
+                    "issuer": "https://cloud.imcmontanai.ru/nextcloud-mcp",
+                    "authorization_endpoint": (
+                        "https://cloud.imcmontanai.ru/nextcloud-mcp/oauth/authorize"
+                    ),
+                    "token_endpoint": (
+                        "https://cloud.imcmontanai.ru/nextcloud-mcp/oauth/token"
+                    ),
+                }
+            ).encode("utf-8"),
+            "/.well-known/oauth-authorization-server",
+        )
+        body = json.loads(metadata.decode("utf-8"))
+        self.assertEqual(
+            body["authorization_servers"],
+            ["http://nextcloud-mcp-guard:4050"],
+        )
+        self.assertEqual(
+            body["token_endpoint"],
+            "http://nextcloud-mcp-guard:4050/oauth/token",
+        )
+        self.assertEqual(
+            body["registration_endpoint"],
+            "http://nextcloud-mcp-guard:4050/oauth/register",
+        )
+        self.assertEqual(
+            body["authorization_endpoint"],
+            "https://cloud.imcmontanai.ru/nextcloud-mcp/oauth/authorize",
+        )
+        self.assertEqual(
+            body["issuer"],
+            "https://cloud.imcmontanai.ru/nextcloud-mcp",
+        )
+        self.assertEqual(
+            body["resource"],
+            "https://cloud.imcmontanai.ru/nextcloud-mcp/mcp",
+        )
+
 
 class NextcloudMcpDeployConfigTests(SimpleTestCase):
     root = REPO_ROOT
@@ -296,6 +352,10 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertTrue(compose["networks"]["nextcloud_mcp_internal"]["internal"])
         self.assertNotIn("nextcloud-mcp", str(guard.get("ports")))
         self.assertIn("cloud.imcmontanai.ru:host-gateway", upstream.get("extra_hosts") or [])
+        self.assertEqual(
+            guard["environment"]["MCP_GUARD_INTERNAL_URL"],
+            "http://nextcloud-mcp-guard:4050",
+        )
 
         env_text = (self.root / "deploy" / "nextcloud-mcp" / "nextcloud-mcp.env.example").read_text(
             encoding="utf-8"
@@ -311,6 +371,20 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertIn("ghcr.io/cbcoutinho/nextcloud-mcp-server:0.272.4", env_text)
         self.assertNotIn("NEXTCLOUD_PASSWORD=", env_text)
         self.assertNotIn("nextcloud-mcp-server:latest", env_text)
+
+        nginx = (self.root / "deploy" / "nextcloud-mcp" / "nginx-mcp.example.conf").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("location = /.well-known/oauth-protected-resource/nextcloud-mcp", nginx)
+        self.assertIn(
+            "proxy_pass http://127.0.0.1:4051/.well-known/oauth-protected-resource;",
+            nginx,
+        )
+        self.assertIn("location = /.well-known/oauth-authorization-server/nextcloud-mcp", nginx)
+        self.assertIn(
+            "proxy_pass http://127.0.0.1:4051/.well-known/oauth-authorization-server;",
+            nginx,
+        )
 
     def test_opencode_v2_permissions_deny_delete_and_ask_on_overwrite(self):
         template = json.loads(

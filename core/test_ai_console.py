@@ -355,6 +355,7 @@ class AiConsoleDeployFilesTests(SimpleTestCase):
         ctl = (self.root / "deploy" / "opencode" / "opencode-ctl.sh").read_text(encoding="utf-8")
         self.assertIn('PUBLISH_NETWORK="${OPENCODE_PUBLISH_NETWORK:-opencode-publish}"', ctl)
         self.assertIn('--network "$PUBLISH_NETWORK"', ctl)
+        self.assertIn('--add-host "cloud.imcmontanai.ru:host-gateway"', ctl)
         self.assertIn('docker network connect "$NETWORK_NAME" "$name"', ctl)
         self.assertIn('-p "127.0.0.1:${port}:${CONTAINER_PORT}"', ctl)
         self.assertIn('http://127.0.0.1:${port}/api/info', ctl)

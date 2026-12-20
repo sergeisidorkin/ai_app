@@ -23,6 +23,13 @@ UPSTREAM_URL = os.environ.get("MCP_GUARD_UPSTREAM_URL", "http://nextcloud-mcp:80
 DJANGO_URL = os.environ.get("DJANGO_INTERNAL_URL", "unix:///run/ai_app/ai_app.sock")
 GUARD_TOKEN = os.environ.get("MCP_GUARD_INTERNAL_TOKEN", "")
 DJANGO_HOST = os.environ.get("DJANGO_INTERNAL_HOST", "localhost")
+INTERNAL_GUARD_URL = os.environ.get(
+    "MCP_GUARD_INTERNAL_URL", "http://nextcloud-mcp-guard:4050"
+).rstrip("/")
+PUBLIC_MCP_URL = os.environ.get(
+    "NEXTCLOUD_MCP_SERVER_URL", "https://cloud.imcmontanai.ru/nextcloud-mcp"
+).rstrip("/")
+PUBLIC_MCP_ORIGIN = "{0.scheme}://{0.netloc}".format(urlparse(PUBLIC_MCP_URL))
 
 OPEN_DOCUMENT_MESSAGE = (
     "Файл открыт в OnlyOffice; предложите правки в окне плагина "
@@ -211,7 +218,48 @@ def inspect_rpc_for_guard(payload) -> dict | None:
     return decision
 
 
+def rewrite_www_authenticate(value: str) -> str:
+    if not value:
+        return value
+    public_prm = (
+        f"{PUBLIC_MCP_ORIGIN}/.well-known/oauth-protected-resource/nextcloud-mcp"
+    )
+    internal_prm = f"{INTERNAL_GUARD_URL}/.well-known/oauth-protected-resource"
+    rewritten = value.replace(public_prm + "/mcp", internal_prm + "/mcp")
+    return rewritten.replace(public_prm, internal_prm)
+
+
+def rewrite_oauth_metadata(payload: bytes, path: str) -> bytes:
+    if "/.well-known/" not in (path or ""):
+        return payload
+    try:
+        data = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return payload
+    if not isinstance(data, dict):
+        return payload
+    servers = data.get("authorization_servers")
+    if isinstance(servers, list):
+        data["authorization_servers"] = [
+            INTERNAL_GUARD_URL if item == PUBLIC_MCP_URL else item for item in servers
+        ]
+    token = data.get("token_endpoint")
+    if isinstance(token, str) and token.startswith(PUBLIC_MCP_URL):
+        data["token_endpoint"] = INTERNAL_GUARD_URL + token[len(PUBLIC_MCP_URL) :]
+    registration = data.get("registration_endpoint")
+    if isinstance(registration, str) and registration.startswith(PUBLIC_MCP_URL):
+        data["registration_endpoint"] = (
+            INTERNAL_GUARD_URL + registration[len(PUBLIC_MCP_URL) :]
+        )
+    elif "authorization_endpoint" in data and "registration_endpoint" not in data:
+        data["registration_endpoint"] = f"{INTERNAL_GUARD_URL}/oauth/register"
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
 def _upstream_is_stream(handler: BaseHTTPRequestHandler, response) -> bool:
+    path = (handler.path or "").split("?", 1)[0]
+    if path.startswith("/.well-known/"):
+        return False
     content_type = (response.getheader("Content-Type") or "").lower()
     if "text/event-stream" in content_type:
         return True
@@ -245,11 +293,16 @@ def proxy_upstream(handler: BaseHTTPRequestHandler, body: bytes) -> None:
     hop = {"transfer-encoding", "connection", "keep-alive"}
     if streaming:
         hop.add("content-length")
+    rewritten_headers = []
     for key, value in response.getheaders():
         if key.lower() in hop:
             continue
-        handler.send_header(key, value)
+        if key.lower() == "www-authenticate":
+            value = rewrite_www_authenticate(value)
+        rewritten_headers.append((key, value))
     if streaming:
+        for key, value in rewritten_headers:
+            handler.send_header(key, value)
         handler.send_header("Cache-Control", "no-cache")
         handler.send_header("X-Accel-Buffering", "no")
         handler.send_header("Connection", "close")
@@ -266,7 +319,11 @@ def proxy_upstream(handler: BaseHTTPRequestHandler, body: bytes) -> None:
         finally:
             conn.close()
         return
-    payload = response.read()
+    payload = rewrite_oauth_metadata(response.read(), path)
+    for key, value in rewritten_headers:
+        if key.lower() == "content-length":
+            continue
+        handler.send_header(key, value)
     handler.send_header("Content-Length", str(len(payload)))
     handler.end_headers()
     handler.wfile.write(payload)
