@@ -56,10 +56,11 @@ def _provider_specs(env: dict[str, str]) -> list[dict[str, str]]:
         },
     ]
     if env_present(env, "OPENROUTER_API_KEY"):
+        openrouter_base = env.get("OPENROUTER_API_BASE") or ""
         specs.append(
             {
                 "provider": "openrouter",
-                "url": "https://openrouter.ai/api/v1/models",
+                "url": models_url(openrouter_base) if openrouter_base else "",
                 "key_name": "OPENROUTER_API_KEY",
                 "required": True,
             }
