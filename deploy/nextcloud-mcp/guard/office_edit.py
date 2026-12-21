@@ -25,7 +25,12 @@ EDIT_FILE_DESCRIPTION = (
     "Each edit replaces old_string with new_string. old_string must match the "
     "current file text exactly and must occur once unless replace_all is true. "
     "Pass if_match from an earlier nc_webdav_read_file when you have the etag. "
-    "PDFs, spreadsheets, images, audio, video and archives are refused."
+    "PDFs, spreadsheets, images, audio, video and archives are refused. "
+    "path may be a Nextcloud path, a numeric file id, or a /f/<id> link."
+)
+READ_FILE_DESCRIPTION = (
+    "Read a file from Nextcloud. path may be a Nextcloud path, a numeric "
+    "file id, or a /f/<id> share link."
 )
 
 ElementTree.register_namespace("w", W_NS)
@@ -101,8 +106,12 @@ def rewrite_tools_list(rpc):
     if not isinstance(tools, list):
         return rpc
     for tool in tools:
-        if isinstance(tool, dict) and tool.get("name") == "nc_webdav_edit_file":
+        if not isinstance(tool, dict):
+            continue
+        if tool.get("name") == "nc_webdav_edit_file":
             tool["description"] = EDIT_FILE_DESCRIPTION
+        elif tool.get("name") == "nc_webdav_read_file":
+            tool["description"] = READ_FILE_DESCRIPTION
     return rpc
 
 

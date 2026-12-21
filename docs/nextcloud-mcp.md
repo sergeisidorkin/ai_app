@@ -57,7 +57,9 @@ The same template denies shell and Code Mode and blocks reads of the
 OpenCode credential store, so a model cannot refresh the MCP OAuth token.
 `nc_webdav_edit_file` on a `.docx` is applied by the guard as a text
 replacement inside the Word document, so the console can change Office
-files without a shell.
+files without a shell. `path` may be a Nextcloud path, a numeric file id,
+or a `/f/<id>` link: the guard resolves the id to the real path before the
+read or the edit.
 
 ## What Deploy installs
 

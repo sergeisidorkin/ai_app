@@ -227,9 +227,42 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
             xml = archive.read("word/document.xml").decode("utf-8")
         self.assertIn("Проба", xml)
         rewritten = office.rewrite_tools_list(
-            {"result": {"tools": [{"name": "nc_webdav_edit_file", "description": "text only"}]}}
+            {
+                "result": {
+                    "tools": [
+                        {"name": "nc_webdav_edit_file", "description": "text only"},
+                        {"name": "nc_webdav_read_file", "description": "read"},
+                    ]
+                }
+            }
         )
         self.assertIn(".docx", rewritten["result"]["tools"][0]["description"])
+        self.assertIn("file id", rewritten["result"]["tools"][0]["description"])
+        self.assertIn("file id", rewritten["result"]["tools"][1]["description"])
+
+    def test_file_id_refs_are_detected(self):
+        guard = _load_guard_app()
+        self.assertEqual(guard.file_id_from_ref("76394"), "76394")
+        self.assertEqual(guard.file_id_from_ref("/f/76394"), "76394")
+        self.assertEqual(
+            guard.file_id_from_ref("https://cloud.imcmontanai.ru/f/76394"),
+            "76394",
+        )
+        self.assertEqual(
+            guard.file_id_from_ref("https://cloud.imcmontanai.ru/index.php/f/76394"),
+            "76394",
+        )
+        self.assertEqual(
+            guard.file_id_from_ref("376300020RU SS Милькан/09 Итоговый отчет/Новый документ.docx"),
+            "",
+        )
+        self.assertEqual(guard._path_for_file_id(
+            [
+                {"file_id": 76388, "path": "Новый документ.docx"},
+                {"file_id": 76394, "path": "376300020RU SS Милькан/09 Итоговый отчет/Новый документ.docx"},
+            ],
+            "76394",
+        ), "376300020RU SS Милькан/09 Итоговый отчет/Новый документ.docx")
 
     def test_sse_upstream_is_forwarded_before_close(self):
         guard = _load_guard_app()
@@ -450,6 +483,8 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         agents = (self.root / "deploy" / "opencode" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("nextcloud_nc_webdav_edit_file", agents)
         self.assertIn(".docx", agents)
+        self.assertIn("/f/76394", agents)
+        self.assertIn("id файла", agents)
 
     def test_deploy_hook_syncs_stack_and_does_not_touch_dsh_or_nginx(self):
         workflow = (self.root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
