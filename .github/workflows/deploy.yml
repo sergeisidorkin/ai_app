@@ -399,6 +399,15 @@ jobs:
               CHECKLIST_WORKER=0
             fi
 
+            echo "== Preserve gunicorn runtime directory =="
+            # systemd RuntimeDirectory=ai_app replaces /run/ai_app on restart.
+            # A guard container that bind-mounted the old directory would then
+            # lose the unix socket and reject every Nextcloud write.
+            sudo mkdir -p /etc/systemd/system/ai_app.service.d
+            printf '%s\n' '[Service]' 'RuntimeDirectoryPreserve=yes' \
+              | sudo tee /etc/systemd/system/ai_app.service.d/runtime-directory.conf >/dev/null
+            sudo systemctl daemon-reload
+
             echo "== Restart Django services =="
             sudo systemctl restart ai_app
             if [ "$CHECKLIST_WORKER" -eq 1 ]; then
@@ -424,6 +433,19 @@ jobs:
               systemctl status --no-pager ai_app || true
               journalctl -u ai_app -n 200 --no-pager || true
               exit 1
+            fi
+
+            echo "== Recreate Nextcloud MCP guard after gunicorn restart =="
+            # Bind-mounting /run/ai_app before the gunicorn restart leaves the
+            # container on the previous directory inode. Recreate the guard so
+            # OnlyOffice lock checks can reach the live unix socket.
+            if [ -f /opt/nextcloud-mcp/nextcloud-mcp.env ]; then
+              sudo docker compose \
+                --project-directory /opt/nextcloud-mcp \
+                --env-file /opt/nextcloud-mcp/nextcloud-mcp.env \
+                -f /opt/nextcloud-mcp/docker-compose.yml \
+                up -d --force-recreate --no-deps nextcloud-mcp-guard
+              sudo env REQUIRE_DJANGO_SOCKET=1 bash /opt/nextcloud-mcp/healthcheck.sh
             fi
 
             echo "== Local HTTPS check =="
