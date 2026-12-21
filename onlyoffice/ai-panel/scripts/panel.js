@@ -1,10 +1,13 @@
 (function () {
   // Thin OnlyOffice bridge. Chat UI lives in the Django iframe.
+  // Icon stamp: outline robot.
   // Local Document Server talks to the local app; production stays on the site.
   var BRIDGE = (window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost")
     ? "http://127.0.0.1:8000"
     : "https://imcmontanai.ru";
   var PANEL = BRIDGE + "/office/ai-panel-ui/";
+  var consoleUrl = BRIDGE + "/ai-console/";
+  var CONSOLE_TITLE = "Открыть этот же чат в полной консоли";
 
   function allowedOrigin(origin) {
     return origin === BRIDGE;
@@ -83,6 +86,29 @@
     });
   }
 
+  function guardReviewColors(target) {
+    var common = target && target.AscCommon;
+    if (!common || common.__imcReviewColor) return;
+    common.__imcReviewColor = true;
+    // This build's ouj() stores a review color without the field the editor
+    // reads while painting a change. The missing field throws, and OnlyOffice
+    // treats that as a fatal document error. Leaving the slot empty lets the
+    // editor create a complete color for the assistant user.
+    common.ouj = function () {};
+    if (typeof common.YHa !== "function") return;
+    var original = common.YHa;
+    common.YHa = function (id, name, mode, numeric) {
+      try {
+        var color = original(id, name, mode, numeric);
+        if (color == null) throw new Error("empty");
+        return color;
+      } catch (err) {
+        if (numeric === true) return (8 << 16) | (145 << 8) | 178;
+        return null;
+      }
+    };
+  }
+
   function callOffice(fn) {
     return new Promise(function (resolve) {
       if (!window.Asc || !window.Asc.plugin || !window.Asc.plugin.callCommand) {
@@ -153,6 +179,81 @@
     });
   }
 
+  function runMacro(code, author) {
+    var body = String(code || "");
+    if (!body || !window.Asc || !window.Asc.plugin || !window.Asc.plugin.callCommand) {
+      return Promise.resolve({ ok: false, error: "Редактор не готов.", result: "" });
+    }
+    window.Asc.scope.macroCode = body;
+    window.Asc.scope.macroAuthor = "IMC Montan AI";
+    try { guardReviewColors(window.parent); } catch (err) {}
+    guardReviewColors(window);
+    var command = callOffice(function () {
+      var common = typeof AscCommon === "undefined" ? null : AscCommon;
+      if (common && !common.__imcReviewColor) {
+        common.__imcReviewColor = true;
+        common.ouj = function () {};
+        if (typeof common.YHa === "function") {
+          var originalColor = common.YHa;
+          common.YHa = function (id, name, mode, numeric) {
+            try {
+              var color = originalColor(id, name, mode, numeric);
+              if (color == null) throw new Error("empty");
+              return color;
+            } catch (err) {
+              if (numeric === true) return (8 << 16) | (145 << 8) | 178;
+              return null;
+            }
+          };
+        }
+      }
+      var doc = Api.GetDocument();
+      var tracked = false;
+      if (Api.asc_GetLocalTrackRevisions) tracked = !!Api.asc_GetLocalTrackRevisions();
+      else if (doc.IsTrackRevisions) tracked = !!doc.IsTrackRevisions();
+      if (Api.asc_SetLocalTrackRevisions) Api.asc_SetLocalTrackRevisions(true);
+      else if (!tracked && doc.SetTrackRevisions) doc.SetTrackRevisions(true);
+      if (doc.SetAssistantTrackRevisions) doc.SetAssistantTrackRevisions(true, Asc.scope.macroAuthor);
+      var outcome = { ok: true, result: "", error: "" };
+      try {
+        var value = eval(Asc.scope.macroCode);
+        var kind = typeof value;
+        if (kind === "string" || kind === "number" || kind === "boolean") outcome.result = String(value);
+      } catch (err) {
+        outcome.ok = false;
+        outcome.error = err ? ((err.name ? err.name + ": " : "") + (err.message || "")) : "Ошибка";
+      }
+      if (doc.SetAssistantTrackRevisions) doc.SetAssistantTrackRevisions(false);
+      if (!tracked) {
+        if (Api.asc_SetLocalTrackRevisions) Api.asc_SetLocalTrackRevisions(false);
+        else if (doc.SetTrackRevisions) doc.SetTrackRevisions(false);
+      }
+      outcome.result = String(outcome.result || "").slice(0, 4000);
+      outcome.error = String(outcome.error || "").slice(0, 2000);
+      return JSON.stringify(outcome);
+    });
+    return new Promise(function (resolve) {
+      var finished = false;
+      var timer = window.setTimeout(function () {
+        if (finished) return;
+        finished = true;
+        resolve({ ok: false, result: "", error: "Редактор не ответил." });
+      }, 8000);
+      command.then(function (outcome) {
+        if (finished) return;
+        finished = true;
+        window.clearTimeout(timer);
+        if (typeof outcome === "string") {
+          try { outcome = JSON.parse(outcome); } catch (err) { outcome = null; }
+        }
+        if (!outcome || typeof outcome !== "object") {
+          outcome = { ok: false, error: "Редактор не ответил.", result: "" };
+        }
+        resolve(outcome);
+      });
+    });
+  }
+
   function applyEdit(text, mode, selection) {
     var body = String(text || "");
     if (!body || !window.Asc || !window.Asc.plugin) return Promise.resolve(false);
@@ -216,8 +317,93 @@
       applyEdit(data.text, data.mode, data.selection).then(function () {
         reply(data.request_id, { type: "office-ai-applied", ok: true });
       });
+      return;
+    }
+    if (command === "apply-macro") {
+      runMacro(data.code, data.author).then(function (outcome) {
+        reply(data.request_id, {
+          type: "office-ai-macro",
+          ok: !!(outcome && outcome.ok),
+          result: outcome && outcome.result || "",
+          error: outcome && outcome.error || ""
+        });
+      });
+      return;
+    }
+    if (command === "office-ai-console-url") {
+      setConsoleUrl(data.url);
     }
   });
+
+  function setConsoleUrl(url) {
+    var next = String(url || "").trim();
+    if (next.indexOf("/ai-console/") === 0) consoleUrl = BRIDGE + next;
+    else if (next.indexOf(BRIDGE + "/ai-console/") === 0) consoleUrl = next;
+  }
+
+  function editorDocument() {
+    try {
+      if (window.parent && window.parent !== window) return window.parent.document;
+    } catch (err) {}
+    return null;
+  }
+
+  function pluginBox() {
+    var doc = editorDocument();
+    if (!doc) return null;
+    var frames = doc.querySelectorAll(".current-plugin-box iframe");
+    for (var i = 0; i < frames.length; i++) {
+      try {
+        if (frames[i].contentWindow === window) return frames[i].closest(".current-plugin-box");
+      } catch (err) {}
+    }
+    return null;
+  }
+
+  function installConsoleButton() {
+    var box = pluginBox();
+    if (!box) return false;
+    var close = box.querySelector(".plugin-close");
+    if (!close || !close.parentNode) return false;
+    var label = box.querySelector(".current-plugin-header label");
+    if (label) {
+      label.textContent = "IMC Montan AI";
+      label.style.paddingLeft = "4px";
+      label.style.paddingRight = "65px";
+    }
+    if (close.parentNode.querySelector(".plugin-console")) return true;
+    var doc = box.ownerDocument;
+    var wrap = doc.createElement("div");
+    wrap.className = "plugin-console";
+    var sample = close.querySelector("button, .btn");
+    var button = doc.createElement("button");
+    button.type = "button";
+    button.className = sample && sample.className ? sample.className : "btn btn-toolbar";
+    var sampleIcon = sample && sample.querySelector(".toolbar__icon, .icon, i, span");
+    var icon = doc.createElement(sampleIcon ? sampleIcon.tagName.toLowerCase() : "i");
+    icon.className = "icon toolbar__icon btn-unpin";
+    button.appendChild(icon);
+    button.title = CONSOLE_TITLE;
+    button.setAttribute("aria-label", CONSOLE_TITLE);
+    button.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      window.open(consoleUrl, "_blank", "noopener");
+    });
+    wrap.appendChild(button);
+    close.parentNode.insertBefore(wrap, close.nextSibling);
+    return true;
+  }
+
+  function scheduleConsoleButton() {
+    var tries = 0;
+    (function tick() {
+      installConsoleButton();
+      if (tries > 24) return;
+      tries += 1;
+      window.setTimeout(tick, 150);
+    })();
+  }
 
   function loadPanel() {
     var frame = document.getElementById("panel");
@@ -230,11 +416,17 @@
 
   window.Asc = window.Asc || {};
   window.Asc.plugin = window.Asc.plugin || {};
-  window.Asc.plugin.init = function () { loadPanel(); };
+  window.Asc.plugin.init = function () {
+    try { guardReviewColors(window.parent); } catch (err) {}
+    guardReviewColors(window);
+    loadPanel();
+    scheduleConsoleButton();
+  };
   window.Asc.plugin.button = function () {};
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", loadPanel);
   } else {
     loadPanel();
   }
+  scheduleConsoleButton();
 })();

@@ -348,7 +348,8 @@ def ensure_console_running(user) -> PersonalAiConsole:
     descriptor = build_descriptor(user, console)
     try:
         if container_is_ready(user.pk):
-            sync_mounts(user.pk, descriptor)
+            if not console_mounts_are_current(user, console):
+                sync_mounts(user.pk, descriptor)
         else:
             ensure_container(user.pk, console.slot, descriptor)
     except OpenCodeCtlError as exc:

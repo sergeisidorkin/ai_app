@@ -15,6 +15,9 @@ from urllib.parse import urlencode
 import requests
 
 TEXT_DELTA = "session.text.delta"
+TEXT_ENDED = "session.text.ended"
+REASONING_DELTA = "session.reasoning.delta"
+REASONING_ENDED = "session.reasoning.ended"
 DONE_TYPES = {
     "session.execution.succeeded",
     "session.execution.failed",
@@ -22,12 +25,23 @@ DONE_TYPES = {
 }
 STREAM_TYPES = (
     TEXT_DELTA,
+    TEXT_ENDED,
+    "session.text.started",
+    REASONING_DELTA,
+    REASONING_ENDED,
+    "session.reasoning.started",
     "session.execution.started",
     "session.execution.succeeded",
     "session.execution.failed",
     "session.execution.interrupted",
     "session.step.started",
     "session.step.ended",
+    "session.step.failed",
+    "session.tool.input.started",
+    "session.tool.called",
+    "session.tool.success",
+    "session.tool.failed",
+    "session.retry.scheduled",
     "permission.asked",
 )
 
@@ -81,7 +95,55 @@ class OpenCodeClient:
         session_id = str((data or {}).get("id") or "").strip()
         if not session_id:
             raise OpenCodeClientError("OpenCode не вернул идентификатор сессии.")
+        self.ensure_session_model(session_id)
         return session_id
+
+    def get_session(self, session_id: str) -> dict[str, Any]:
+        body = self._json("GET", f"/api/session/{session_id}")
+        data = body.get("data") if isinstance(body.get("data"), dict) else body
+        return data if isinstance(data, dict) else {}
+
+    def default_model(self) -> dict[str, str]:
+        body = self._json("GET", "/api/model/default")
+        data = body.get("data") if isinstance(body.get("data"), dict) else {}
+        model_id = str((data or {}).get("id") or (data or {}).get("modelID") or "").strip()
+        provider_id = str((data or {}).get("providerID") or "").strip()
+        if not model_id or not provider_id:
+            raise OpenCodeClientError("В персональной консоли нет доступной модели.")
+        return {"id": model_id, "providerID": provider_id}
+
+    def list_models(self) -> list[dict[str, Any]]:
+        body = self._json("GET", "/api/model", timeout=60)
+        data = body.get("data")
+        if isinstance(data, dict):
+            rows = list(data.values())
+        elif isinstance(data, list):
+            rows = data
+        else:
+            rows = []
+        models = []
+        for row in rows:
+            item = _public_model(row)
+            if item:
+                models.append(item)
+        models.sort(key=lambda item: (item["providerName"].lower(), item["name"].lower(), item["id"]))
+        return models
+
+    def switch_model(self, session_id: str, model: dict[str, str] | None = None) -> None:
+        self._json(
+            "POST",
+            f"/api/session/{session_id}/model",
+            {"model": model or self.default_model()},
+        )
+
+    def ensure_session_model(self, session_id: str) -> None:
+        current = self.get_session(session_id).get("model")
+        if isinstance(current, dict):
+            model_id = str(current.get("id") or current.get("modelID") or "").strip()
+            provider_id = str(current.get("providerID") or "").strip()
+            if model_id and provider_id:
+                return
+        self.switch_model(session_id)
 
     def prompt(self, session_id: str, text: str) -> None:
         self._json("POST", f"/api/session/{session_id}/prompt", {"text": text})
@@ -114,6 +176,9 @@ class OpenCodeClient:
             if close:
                 close()
             raise OpenCodeClientError("Поток OpenCode вернул ошибку.")
+        # OpenCode serves UTF-8 SSE without a charset. requests then
+        # defaults to ISO-8859-1 and turns Russian into mojibake.
+        response.encoding = "utf-8"
         return response
 
     def iter_events(self, session_id: str, response=None) -> Iterator[dict[str, Any]]:
@@ -121,7 +186,7 @@ class OpenCodeClient:
         if own:
             response = self.open_event_stream()
         try:
-            for raw in response.iter_lines(decode_unicode=True):
+            for raw in response.iter_lines(decode_unicode=False):
                 event = parse_sse_data(raw)
                 if event is None:
                     continue
@@ -134,6 +199,44 @@ class OpenCodeClient:
             close = getattr(response, "close", None)
             if close:
                 close()
+
+
+def provider_label(provider_id: str) -> str:
+    cleaned = str(provider_id or "").strip()
+    if cleaned == "corporate-gateway":
+        return "Corporate gateway"
+    return cleaned.replace("-", " ").replace("_", " ")
+
+
+def _public_model(row) -> dict[str, Any] | None:
+    if not isinstance(row, dict):
+        return None
+    if row.get("enabled") is False:
+        return None
+    status = str(row.get("status") or "active").strip().lower()
+    if status not in {"", "active"}:
+        return None
+    model_id = str(row.get("id") or row.get("modelID") or "").strip()
+    provider_id = str(row.get("providerID") or "").strip()
+    if not model_id or not provider_id:
+        return None
+    variants = []
+    raw_variants = row.get("variants")
+    if isinstance(raw_variants, list):
+        for item in raw_variants:
+            if isinstance(item, dict):
+                variant_id = str(item.get("id") or "").strip()
+            else:
+                variant_id = str(item or "").strip()
+            if variant_id and variant_id not in variants:
+                variants.append(variant_id)
+    return {
+        "id": model_id,
+        "name": str(row.get("name") or model_id).strip() or model_id,
+        "providerID": provider_id,
+        "providerName": provider_label(provider_id),
+        "variants": variants,
+    }
 
 
 def parse_sse_data(raw) -> dict[str, Any] | None:
@@ -164,11 +267,61 @@ def event_belongs_to_session(event: dict[str, Any], session_id: str) -> bool:
 def event_text_delta(event: dict[str, Any]) -> str:
     if str(event.get("type") or "") != TEXT_DELTA:
         return ""
+    return _event_chunk(event, ("delta", "text", "content"))
+
+
+def event_text_ended(event: dict[str, Any]) -> str:
+    if str(event.get("type") or "") != TEXT_ENDED:
+        return ""
+    return _event_chunk(event, ("text", "content", "delta"))
+
+
+def event_reasoning_delta(event: dict[str, Any]) -> str:
+    if str(event.get("type") or "") != REASONING_DELTA:
+        return ""
+    return _event_chunk(event, ("delta", "text", "content"))
+
+
+def event_reasoning_ended(event: dict[str, Any]) -> str:
+    if str(event.get("type") or "") != REASONING_ENDED:
+        return ""
+    return _event_chunk(event, ("text", "content", "delta"))
+
+
+def event_status_text(event: dict[str, Any]) -> str:
+    kind = str(event.get("type") or "")
     data = event.get("data") if isinstance(event.get("data"), dict) else {}
-    for key in ("delta", "text", "content"):
-        value = data.get(key)
-        if isinstance(value, str) and value:
-            return value
+    tool = str(data.get("name") or data.get("tool") or "").strip()
+    labels = {
+        "session.execution.started": "Консоль приняла запрос.",
+        "session.step.started": "Модель начала ответ.",
+        "session.reasoning.started": "Модель размышляет.",
+        "session.text.started": "Модель пишет ответ.",
+        "session.step.ended": "Шаг модели завершён.",
+        "session.step.failed": "Шаг модели завершился с ошибкой.",
+        "session.retry.scheduled": "Консоль повторяет запрос к модели.",
+        "permission.asked": "Консоль запросила подтверждение. Откройте этот же чат в полной консоли.",
+    }
+    if kind in labels:
+        return labels[kind]
+    if kind == "session.tool.input.started":
+        return f"Консоль вызывает инструмент {tool}." if tool else "Консоль вызывает инструмент."
+    if kind == "session.tool.called":
+        return f"Инструмент {tool} выполняется." if tool else "Инструмент выполняется."
+    if kind == "session.tool.success":
+        return f"Инструмент {tool} завершён." if tool else "Инструмент завершён."
+    if kind == "session.tool.failed":
+        return f"Инструмент {tool} завершился с ошибкой." if tool else "Инструмент завершился с ошибкой."
+    return ""
+
+
+def _event_chunk(event: dict[str, Any], keys: tuple[str, ...]) -> str:
+    data = event.get("data") if isinstance(event.get("data"), dict) else {}
+    for source in (data, event):
+        for key in keys:
+            value = source.get(key)
+            if isinstance(value, str) and value:
+                return value
     return ""
 
 
@@ -196,6 +349,9 @@ def _message_text(row) -> str:
             if isinstance(part, str):
                 chunks.append(part)
             elif isinstance(part, dict):
+                kind = str(part.get("type") or "text")
+                if kind != "text":
+                    continue
                 text = part.get("text") or part.get("content") or ""
                 if isinstance(text, str):
                     chunks.append(text)

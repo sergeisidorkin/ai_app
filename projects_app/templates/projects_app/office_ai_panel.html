@@ -4,55 +4,120 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Проект</title>
+  <title>IMC Montan AI</title>
   <style>
     :root { color-scheme: light; }
-    html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, sans-serif; background: #f6f7f9; color: #1b1f24; }
+    html, body { margin: 0; height: 100%; font: 14px/1.55 ui-sans-serif, system-ui, sans-serif; background: #fff; color: #171717; }
     .panel { display: flex; flex-direction: column; height: 100%; }
-    header, footer { padding: 10px 12px; background: #fff; border-bottom: 1px solid #e3e6ea; }
-    footer { border-bottom: 0; border-top: 1px solid #e3e6ea; }
-    h1 { margin: 0 0 6px; font-size: 16px; }
-    .status { color: #5b6570; min-height: 1.4em; }
-    .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    button { border: 1px solid #c9d0d8; background: #fff; border-radius: 6px; padding: 6px 8px; cursor: pointer; }
-    button.primary { background: #1f6feb; color: #fff; border-color: #1f6feb; }
-    #log { flex: 1; overflow: auto; padding: 12px; white-space: pre-wrap; }
-    .msg { background: #fff; border: 1px solid #e3e6ea; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
-    .msg.user { background: #eef4ff; }
-    textarea { width: 100%; min-height: 72px; box-sizing: border-box; resize: vertical; }
-    .row { display: flex; gap: 8px; margin-top: 8px; }
-    a { color: #1f6feb; }
+    header { padding: 12px 16px 8px; }
+    .header-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    h1 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: #525252; }
+    .status { color: #737373; min-height: 1.2em; font-size: 12px; margin-top: 2px; }
+    #log { flex: 1; overflow: auto; padding: 8px 16px 12px; }
+    .msg { margin: 0 0 18px; }
+    .msg.user { display: flex; justify-content: flex-end; }
+    .msg.user .bubble { max-width: 92%; background: #f4f4f5; border-radius: 16px; padding: 10px 14px; white-space: pre-wrap; }
+    .msg.assistant .bubble, .msg.error .bubble { max-width: 100%; }
+    .msg.error .bubble { color: #9b1c1c; }
+    .thinking { margin: 0 0 10px; color: #737373; }
+    .thinking-toggle { display: inline-flex; align-items: center; gap: 2px; border: 0; background: transparent; padding: 0; color: #737373; font: inherit; font-size: 13px; font-weight: 500; line-height: 20px; cursor: pointer; }
+    .thinking-time { margin-left: 4px; color: #a3a3a3; font-weight: 400; font-variant-numeric: tabular-nums; }
+    .thinking-time[hidden] { display: none; }
+    .thinking-chevron { width: 14px; height: 14px; display: inline-flex; color: #a3a3a3; opacity: 0; transform: rotate(-90deg); transition: opacity 0.15s ease, transform 0.15s ease; }
+    .thinking-toggle:hover .thinking-chevron, .thinking.open .thinking-chevron { opacity: 1; }
+    .thinking.open .thinking-chevron { transform: rotate(0deg); }
+    .thinking-chevron svg { width: 14px; height: 14px; display: block; }
+    .thought-wrap { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.2s ease; }
+    .thinking.open .thought-wrap { grid-template-rows: 1fr; }
+    .thought-clip { overflow: hidden; min-height: 0; }
+    .thinking .thought { margin: 6px 0 2px 5px; padding: 0 0 0 12px; border-left: 1.5px solid #d4d4d8; color: #737373; font-size: 13px; font-weight: 400; line-height: 20px; white-space: pre-wrap; }
+    @media (prefers-reduced-motion: reduce) { .thinking-chevron, .thought-wrap { transition: none; } }
+    .body { overflow-wrap: anywhere; }
+    .body p { margin: 0 0 10px; }
+    .body p:last-child { margin-bottom: 0; }
+    .body ul, .body ol { margin: 0 0 10px; padding-left: 1.2em; }
+    .body pre { overflow: auto; background: #f4f4f5; padding: 8px; border-radius: 8px; }
+    .body code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .body h1, .body h2, .body h3 { font-size: 15px; margin: 0 0 8px; }
+    footer { padding: 8px 12px 12px; }
+    .composer { position: relative; display: flex; flex-direction: column; gap: 4px; background: #fff; border: 1px solid #e5e5e5; border-radius: 8px; padding: 10px 8px 8px; }
+    textarea { width: 100%; box-sizing: border-box; border: 0; outline: none; resize: none; height: 40px; min-height: 40px; max-height: 140px; padding: 0 0 0 6px; line-height: 20px; font: inherit; background: transparent; overflow-y: auto; }
+    .composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+    .model-btn { flex: 0 1 auto; width: max-content; max-width: calc(100% - 36px); min-width: 0; border: 0; background: transparent; color: #171717; font: inherit; font-size: 13px; line-height: 20px; padding: 4px 6px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+    .model-btn:hover, .model-btn[aria-expanded="true"] { background: #f4f4f5; color: #171717; }
+    .model-btn[aria-expanded="true"]:hover { background: #ececee; }
+    .model-btn:disabled { color: #a3a3a3; cursor: default; background: transparent; }
+    .model-btn #model-label { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; }
+    .model-btn #model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .model-btn #model-effort-label { color: #525252; flex: 0 0 auto; }
+    .model-btn #model-effort-label[hidden] { display: none; }
+    .model-btn:disabled #model-effort-label { color: #a3a3a3; }
+    .model-btn .chevron { width: 16px; height: 16px; color: #737373; flex: 0 0 auto; display: block; }
+    .model-menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); background: #fff; border: 1px solid #e5e5e5; border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.08); display: flex; flex-direction: column; max-height: 360px; overflow: hidden; z-index: 5; }
+    .model-menu[hidden] { display: none; }
+    .model-search { border: 0; border-bottom: 1px solid #f0f0f0; outline: none; padding: 10px 12px; font: inherit; font-size: 13px; }
+    .model-list { overflow: auto; padding: 6px; }
+    .model-group { padding: 8px 8px 4px; color: #737373; font-size: 12px; }
+    .model-option { width: 100%; border: 0; background: transparent; color: #171717; text-align: left; font: inherit; font-size: 13px; padding: 7px 8px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 8px; }
+    .model-option:hover, .model-option[aria-selected="true"] { background: #f4f4f5; }
+    .model-option .icon { width: 16px; height: 16px; color: #737373; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; }
+    .model-option .icon svg { width: 16px; height: 16px; display: block; }
+    .model-option .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .model-option .effort { color: #737373; flex: 0 0 auto; }
+    .model-effort { display: flex; gap: 2px; border-top: 1px solid #f0f0f0; padding: 4px; }
+    .model-effort[hidden] { display: none; }
+    .model-effort button { flex: 1; border: 0; background: transparent; color: #737373; font: inherit; font-size: 12px; line-height: 16px; padding: 6px 2px; border-radius: 6px; cursor: pointer; }
+    .model-effort button:hover { color: #171717; background: #f4f4f5; }
+    .model-effort button[aria-pressed="true"] { color: #171717; background: #f4f4f5; }
+    .model-effort button[aria-pressed="true"]:hover { background: #ececee; }
+    .icon-btn { width: 28px; height: 28px; border: 0; border-radius: 6px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: #a0a0a0; color: #fff; cursor: pointer; flex: 0 0 auto; }
+    .icon-btn:disabled { background: #a0a0a0; color: #fff; cursor: default; }
+    .icon-btn.ready, .icon-btn.stop { background: #333; color: #fff; }
+    .icon-btn svg { width: 16px; height: 16px; display: block; }
+    .icon-btn svg[hidden] { display: none; }
+    .console-link { width: 20px; height: 20px; color: #525252; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; }
+    .console-link:hover { color: #171717; background: #f4f4f5; }
+    .console-link[hidden] { display: none; }
+    .console-link svg { width: 16px; height: 16px; display: block; }
   </style>
 </head>
 <body>
   <div class="panel">
     <header>
-      <h1>Проект</h1>
-      <div class="status" id="status">Подключите панель и откройте документ проекта.</div>
-      <div class="presets">
-        <button type="button" data-preset="shorten">Сократить</button>
-        <button type="button" data-preset="check_source">Сверить с исходными данными</button>
-        <button type="button" data-preset="check_numbers">Сверить цифры</button>
-        <button type="button" data-preset="translate">Перевести</button>
+      <div class="header-row">
+        <h1 id="project-title"></h1>
+        <a class="console-link" id="console-link" href="{{ console_url|default:'/ai-console/' }}" target="_blank" rel="noopener" aria-label="Открыть этот же чат в полной консоли" title="Открыть этот же чат в полной консоли">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" stroke="currentColor"/><rect x="5" y="5" width="6" height="6" rx="0.5" stroke="currentColor"/></svg>
+        </a>
       </div>
+      <div class="status" id="status">Подключаю консоль.</div>
     </header>
     <div id="log"></div>
     <footer>
-      <textarea id="prompt" placeholder="Вопрос по открытому документу"></textarea>
-      <div class="row">
-        <button type="button" class="primary" id="send">Отправить</button>
-        <button type="button" id="cancel">Стоп</button>
-        <button type="button" id="connect">Подключить</button>
+      <div class="composer" id="composer">
+        <div class="model-menu" id="model-menu" hidden>
+          <input class="model-search" id="model-search" type="search" placeholder="Поиск моделей" autocomplete="off">
+          <div class="model-list" id="model-list"></div>
+          <div class="model-effort" id="model-effort" role="group" aria-label="Усилие" hidden></div>
+        </div>
+        <textarea id="prompt" rows="2" placeholder="Задайте IMC Montan AI какой-нибудь вопрос"></textarea>
+        <div class="composer-bar">
+          <button type="button" class="model-btn" id="model-btn" aria-haspopup="listbox" aria-expanded="false" disabled>
+            <span id="model-label"><span id="model-name">Модель</span><span id="model-effort-label" hidden></span></span><svg class="chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><g transform="rotate(180 8 8)"><path d="M4.5 9.5L8 6.5L11.5 9.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></g></svg>
+          </button>
+          <button type="button" class="icon-btn" id="action" aria-label="Отправить" disabled>
+            <svg id="icon-send" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 12.5V3.5M11.5 7L8 3.5L4.5 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg id="icon-stop" viewBox="0 0 16 16" aria-hidden="true" hidden><path d="M13 3H3V13H13V3Z" fill="currentColor"/></svg>
+          </button>
+        </div>
       </div>
-      <div class="row">
-        <button type="button" id="review">Вставить с рецензированием</button>
-        <button type="button" id="replace">Заменить выделение</button>
-        <button type="button" id="insert">Вставить ниже</button>
-      </div>
-      <p><a id="console-link" href="{{ console_url|default:'#' }}" target="_blank" rel="noopener">Открыть этот же чат в полной консоли</a></p>
     </footer>
   </div>
   {{ plugin_origins|json_script:"office-ai-origins" }}
-  <script src="{% static 'projects_app/office_ai_panel.js' %}"></script>
+  {{ user_token|json_script:"office-ai-user" }}
+  <script src="{% static 'projects_app/vendor/marked.umd.js' %}?v=20261222e"></script>
+  <script src="{% static 'projects_app/vendor/purify.min.js' %}?v=20261222e"></script>
+  <script src="{% static 'projects_app/office_ai_icons.js' %}?v=20261222e"></script>
+  <script src="{% static 'projects_app/office_ai_panel.js' %}?v=20261222i"></script>
 </body>
 </html>
