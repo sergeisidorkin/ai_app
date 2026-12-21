@@ -55,7 +55,8 @@ install_one() {
 # The Project panel JS changed, so the previous GUID must leave the host and
 # the Document Server. A leftover host copy must not be treated as an extra
 # plugin: otherwise this script reinstalls it and the removal below never runs.
-OLD_PROJECT_GUID='asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}'
+OLD_PROJECT_GUID='asc.{A91C4E70-2B58-4F16-8D3A-6E0F9C1B7A42}'
+OLDER_PROJECT_GUID='asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}'
 
 shopt -s nullglob
 installed=0
@@ -77,6 +78,9 @@ if [[ -d "$PLUGIN_HOST" ]]; then
     if [[ "$guid" == "$OLD_PROJECT_GUID" || "$(basename "$src")" == "$OLD_PROJECT_GUID" ]]; then
       continue
     fi
+    if [[ "$guid" == "$OLDER_PROJECT_GUID" || "$(basename "$src")" == "$OLDER_PROJECT_GUID" ]]; then
+      continue
+    fi
     if [[ "$installed_guids" == *" $guid "* ]]; then
       continue
     fi
@@ -90,8 +94,9 @@ if [[ "$installed" -ne 1 ]]; then
   exit 1
 fi
 
-rm -rf "/opt/onlyoffice/plugins/$OLD_PROJECT_GUID"
+rm -rf "/opt/onlyoffice/plugins/$OLD_PROJECT_GUID" "/opt/onlyoffice/plugins/$OLDER_PROJECT_GUID"
 docker exec "$CONTAINER" rm -rf "/var/www/onlyoffice/documentserver/sdkjs-plugins/$OLD_PROJECT_GUID" || true
+docker exec "$CONTAINER" rm -rf "/var/www/onlyoffice/documentserver/sdkjs-plugins/$OLDER_PROJECT_GUID" || true
 echo "Removed previous OnlyOffice Project panel $OLD_PROJECT_GUID"
 
 # The community image does not ship the AI tab. The plugin is staged on the host,

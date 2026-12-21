@@ -33,6 +33,12 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn("InsertContent", script)
         self.assertIn("PasteText", script)
         self.assertNotEqual(config["guid"], "asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}")
+        self.assertNotEqual(config["guid"], "asc.{A91C4E70-2B58-4F16-8D3A-6E0F9C1B7A42}")
+        self.assertIn("documentCallbackUrl", script)
+        self.assertIn("parent.location.href", script)
+        self.assertIn('pushUnique(urls, "/f/" + String(data.fileId))', script)
+        self.assertIn("jwtPayload", script)
+        self.assertIn('new TextDecoder("utf-8")', script)
 
     def test_post_message_origin_checks(self):
         plugin = PANEL_JS.read_text(encoding="utf-8")
@@ -55,6 +61,7 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn("gzip -c -n", script)
         self.assertIn("scripts/*.js", script)
         self.assertIn("asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}", script)
+        self.assertIn("asc.{A91C4E70-2B58-4F16-8D3A-6E0F9C1B7A42}", script)
         self.assertIn("sdkjs-plugins/$OLD_PROJECT_GUID", script)
         self.assertIn('"$guid" == "$OLD_PROJECT_GUID"', script)
         self.assertIn('basename "$src"', script)

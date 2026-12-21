@@ -1,3 +1,4 @@
+import base64
 import json
 import tempfile
 from pathlib import Path
@@ -15,6 +16,7 @@ from nextcloud_app.workspace import create_basic_project_workspace_stream
 from projects_app.models import ProjectRegistration
 from projects_app.office_dsh import (
     OfficeDshError,
+    _jwt_payload,
     issue_document_token,
     issue_user_token,
     refresh_turn,
@@ -82,6 +84,14 @@ class FakeSession:
 def _script(path: Path, body: str):
     path.write_text(body)
     path.chmod(0o755)
+
+
+def _unsigned_jwt(payload):
+    def encode(data):
+        raw = json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    return encode({"alg": "HS256", "typ": "JWT"}) + "." + encode(payload) + ".sig"
 
 
 class DshSessionContractTests(TestCase):
@@ -178,6 +188,130 @@ class OfficeDshBridgeTests(TestCase):
         with self.assertRaises(OfficeDshError) as caught:
             resolve_document(self.staff, ["https://cloud.example/remote.php/dav/files/owner/Other/doc.docx"])
         self.assertEqual(caught.exception.status, 404)
+        self.assertEqual(
+            caught.exception.message,
+            "Документ не лежит в готовом рабочем пространстве проекта.",
+        )
+        self.assertNotIn("корня DSH", caught.exception.message)
+
+    @patch(
+        "projects_app.office_dsh._storage_path_for_file_id",
+        return_value="/Projects/Alpha/09 Итоговый отчет/Новый документ.docx",
+    )
+    def test_nextcloud_file_id_url_maps_to_the_ready_workspace(self, lookup):
+        resolved = resolve_document(self.staff, ["https://cloud.example/f/76394"])
+        lookup.assert_called_with("76394")
+        self.assertEqual(resolved["project_id"], self.project.pk)
+        self.assertEqual(len(resolved["file_key"]), 64)
+
+    @patch(
+        "projects_app.office_dsh._storage_path_for_file_id",
+        return_value="/Projects/Alpha/09 Итоговый отчет/Новый документ.docx",
+    )
+    def test_index_php_file_id_url_maps_to_the_ready_workspace(self, lookup):
+        resolved = resolve_document(self.staff, ["https://cloud.example/index.php/f/76394"])
+        lookup.assert_called_with("76394")
+        self.assertEqual(resolved["project_id"], self.project.pk)
+
+    def test_share_relative_path_maps_to_the_ready_workspace(self):
+        resolved = resolve_document(
+            self.staff,
+            ["/Alpha/09 Итоговый отчет/Новый документ.docx"],
+        )
+        self.assertEqual(resolved["project_id"], self.project.pk)
+        admin = resolve_document(
+            self.staff,
+            ["https://cloud.example/remote.php/dav/files/owner/Projects/Alpha/09 Итоговый отчет/Новый документ.docx"],
+        )
+        self.assertEqual(resolved["file_key"], admin["file_key"])
+
+    def test_onlyoffice_open_url_uses_share_relative_filepath(self):
+        url = (
+            "https://cloud.example/apps/onlyoffice/76394"
+            "?filePath=/Alpha/09 Итоговый отчет/Новый документ.docx&inframe=true"
+        )
+        with patch("projects_app.office_dsh._storage_path_for_file_id", return_value=""):
+            resolved = resolve_document(self.staff, [url])
+        self.assertEqual(resolved["project_id"], self.project.pk)
+
+    def test_onlyoffice_download_url_needs_a_file_id(self):
+        download = "https://cloud.example/apps/onlyoffice/download?doc=encrypted-hash"
+        with self.assertRaises(OfficeDshError) as caught:
+            resolve_document(self.staff, [download])
+        self.assertEqual(caught.exception.status, 404)
+        with patch(
+            "projects_app.office_dsh._storage_path_for_file_id",
+            return_value="/Projects/Alpha/doc.docx",
+        ) as lookup:
+            resolved = resolve_document(self.staff, [download, "76394"])
+        lookup.assert_called_with("76394")
+        self.assertEqual(resolved["project_id"], self.project.pk)
+
+    @patch(
+        "projects_app.office_dsh._storage_path_for_file_id",
+        return_value="/Other/doc.docx",
+    )
+    def test_file_id_outside_ready_workspace_is_rejected(self, _lookup):
+        with self.assertRaises(OfficeDshError) as caught:
+            resolve_document(self.staff, ["/f/76394"])
+        self.assertEqual(caught.exception.status, 404)
+        self.assertNotIn("корня DSH", caught.exception.message)
+
+    def test_live_plugin_payload_without_file_id_is_not_a_match(self):
+        editor = (
+            "https://office.imcmontanai.ru/10.0.0-30a598dbca82d5dbdb7f24f58718adb3/"
+            "web-apps/apps/documenteditor/main/index.html"
+            "?_dc=1&lang=ru&customer=ONLYOFFICE&type=desktop"
+            "&frameEditorId=iframeEditor&parentOrigin=https://cloud.imcmontanai.ru&fileType=docx"
+        )
+        track = "https://cloud.example/apps/onlyoffice/track?doc=encrypted-hash"
+        with self.assertRaises(OfficeDshError) as caught:
+            resolve_document(self.staff, [track, editor])
+        self.assertEqual(caught.exception.status, 404)
+        self.assertNotIn("корня DSH", caught.exception.message)
+
+    @patch(
+        "projects_app.office_dsh._storage_path_for_file_id",
+        return_value="/Projects/Alpha/09 Итоговый отчет/Новый документ.docx",
+    )
+    def test_plugin_payload_with_file_id_matches_the_ready_workspace(self, lookup):
+        editor = (
+            "https://office.imcmontanai.ru/10.0.0-30a598dbca82d5dbdb7f24f58718adb3/"
+            "web-apps/apps/documenteditor/main/index.html"
+            "?parentOrigin=https://cloud.imcmontanai.ru&fileType=docx"
+        )
+        token = _unsigned_jwt({"fileId": 76394, "filePath": "/Alpha/09 Итоговый отчет/Новый документ.docx", "action": "track"})
+        track = "https://cloud.example/apps/onlyoffice/track?doc=" + token
+        resolved = resolve_document(self.staff, [track, editor, "/f/76394"])
+        lookup.assert_called_with("76394")
+        self.assertEqual(resolved["project_id"], self.project.pk)
+        self.assertEqual(len(resolved["file_key"]), 64)
+        from_token = resolve_document(self.staff, [track, editor])
+        self.assertEqual(from_token["project_id"], self.project.pk)
+        self.assertEqual(from_token["file_key"], resolved["file_key"])
+
+    def test_cyrillic_jwt_filepath_is_decoded_as_utf8(self):
+        file_path = "/Alpha/Новый документ.docx"
+        token = _unsigned_jwt({"fileId": 76394, "filePath": file_path, "action": "track"})
+        payload = _jwt_payload(token)
+        self.assertEqual(payload["filePath"], file_path)
+        track = "https://cloud.example/apps/onlyoffice/track?doc=" + token
+        with patch("projects_app.office_dsh._storage_path_for_file_id", return_value=""):
+            resolved = resolve_document(self.staff, [track])
+        admin = resolve_document(
+            self.staff,
+            ["https://cloud.example/remote.php/dav/files/owner/Projects/Alpha/Новый документ.docx"],
+        )
+        self.assertEqual(resolved["project_id"], self.project.pk)
+        self.assertEqual(resolved["file_key"], admin["file_key"])
+
+    def test_share_relative_nested_path_keeps_the_child_workspace(self):
+        with patch("projects_app.office_dsh._storage_path_for_file_id", return_value=""):
+            with self.assertRaises(OfficeDshError) as caught:
+                resolve_document(self.staff, ["/Alpha/secret/doc.docx"])
+            self.assertEqual(caught.exception.status, 403)
+            resolved = resolve_document(self.other, ["/Alpha/secret/doc.docx"])
+        self.assertEqual(resolved["project_id"], self.other_project.pk)
 
     def test_login_keeps_plugin_origin_and_opener(self):
         origin = "http://127.0.0.1:8092"

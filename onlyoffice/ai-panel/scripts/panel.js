@@ -21,13 +21,53 @@
     target.postMessage(payload, BRIDGE);
   }
 
+  function pushUnique(urls, value) {
+    var text = String(value || "").trim();
+    if (text && urls.indexOf(text) < 0) urls.push(text);
+  }
+
+  function jwtPayload(token) {
+    try {
+      var parts = String(token || "").split(".");
+      if (parts.length < 2 || !parts[1]) return null;
+      var payload = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (payload.length % 4) payload += "=";
+      var binary = atob(payload);
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return JSON.parse(new TextDecoder("utf-8").decode(bytes));
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function collectDocToken(urls, value) {
+    try {
+      var parsed = new URL(String(value || ""), window.location.href);
+      var path = parsed.pathname || "";
+      if (!/\/apps\/onlyoffice\/(?:callback\/)?(?:track|download)$/.test(path)) {
+        return;
+      }
+      var data = jwtPayload(parsed.searchParams.get("doc"));
+      if (!data) return;
+      if (data.fileId) pushUnique(urls, "/f/" + String(data.fileId));
+      if (data.filePath) pushUnique(urls, String(data.filePath));
+    } catch (err) {}
+  }
+
   function documentUrls() {
     var info = (window.Asc && window.Asc.plugin && window.Asc.plugin.info) || {};
     var urls = [];
     ["url", "documentUrl", "directUrl", "fileUrl", "documentCallbackUrl"].forEach(function (key) {
-      if (info[key]) urls.push(String(info[key]));
+      if (info[key]) pushUnique(urls, info[key]);
     });
-    if (document.referrer) urls.push(document.referrer);
+    if (document.referrer) pushUnique(urls, document.referrer);
+    try {
+      if (window.parent && window.parent !== window && window.parent.location) {
+        pushUnique(urls, window.parent.location.href);
+      }
+    } catch (err) {}
+    urls.slice().forEach(function (item) { collectDocToken(urls, item); });
     return urls;
   }
 

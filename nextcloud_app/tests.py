@@ -674,6 +674,34 @@ class NextcloudApiClientFileOpsTests(TestCase):
             ],
         )
 
+    def test_path_for_file_id_reads_the_search_href(self):
+        session = Mock()
+        session.request.return_value = Mock(
+            status_code=207,
+            content=(
+                b'<?xml version="1.0"?>'
+                b'<d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+                b"  <d:response>"
+                b"    <d:href>/remote.php/dav/files/cloud-admin/Projects/Alpha/doc.docx</d:href>"
+                b"    <d:propstat><d:prop><d:displayname>doc.docx</d:displayname>"
+                b"    <oc:fileid>76394</oc:fileid></d:prop></d:propstat>"
+                b"  </d:response>"
+                b"</d:multistatus>"
+            ),
+            text="",
+            headers={},
+        )
+        client = NextcloudApiClient(session=session)
+
+        path = client.path_for_file_id("76394")
+
+        self.assertEqual(path, "/Projects/Alpha/doc.docx")
+        request_call = session.request.call_args
+        self.assertEqual(request_call.args[0], "SEARCH")
+        self.assertIn("/remote.php/dav/", request_call.args[1])
+        self.assertIn(b"<oc:fileid/>", request_call.kwargs["data"])
+        self.assertIn(b"76394", request_call.kwargs["data"])
+
     def test_ensure_public_link_share_returns_created_url(self):
         session = Mock()
         session.request.side_effect = [
