@@ -38,6 +38,7 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn("parent.location.href", script)
         self.assertIn('pushUnique(urls, "/f/" + String(data.fileId))', script)
         self.assertIn("jwtPayload", script)
+        self.assertIn('new TextDecoder("utf-8")', script)
 
     def test_post_message_origin_checks(self):
         plugin = PANEL_JS.read_text(encoding="utf-8")

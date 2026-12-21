@@ -343,7 +343,8 @@ def _jwt_payload(token):
         return None
     padded = parts[1] + ("=" * (-len(parts[1]) % 4))
     try:
-        data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+        data = json.loads(raw.decode("utf-8"))
     except (ValueError, json.JSONDecodeError, UnicodeError):
         return None
     return data if isinstance(data, dict) else None
@@ -440,7 +441,11 @@ def _match_share_relative(rows, texts):
         if not nested:
             return None
         unique.sort(key=lambda item: len(item[2]), reverse=True)
-    workspace, relative, _disk = unique[0]
+    workspace, relative, disk_path = unique[0]
+    reconstructed = disk_path if not relative else disk_path + "/" + relative
+    rematch = _match_disk_paths(rows, [reconstructed])
+    if rematch is not None:
+        return rematch
     file_key = hashlib.sha256(relative.encode()).hexdigest()
     return workspace, file_key, relative
 

@@ -32,7 +32,10 @@
       if (parts.length < 2 || !parts[1]) return null;
       var payload = parts[1].replace(/-/g, "+").replace(/_/g, "/");
       while (payload.length % 4) payload += "=";
-      return JSON.parse(atob(payload));
+      var binary = atob(payload);
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return JSON.parse(new TextDecoder("utf-8").decode(bytes));
     } catch (err) {
       return null;
     }

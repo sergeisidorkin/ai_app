@@ -16,6 +16,7 @@ from nextcloud_app.workspace import create_basic_project_workspace_stream
 from projects_app.models import ProjectRegistration
 from projects_app.office_dsh import (
     OfficeDshError,
+    _jwt_payload,
     issue_document_token,
     issue_user_token,
     refresh_turn,
@@ -288,6 +289,29 @@ class OfficeDshBridgeTests(TestCase):
         from_token = resolve_document(self.staff, [track, editor])
         self.assertEqual(from_token["project_id"], self.project.pk)
         self.assertEqual(from_token["file_key"], resolved["file_key"])
+
+    def test_cyrillic_jwt_filepath_is_decoded_as_utf8(self):
+        file_path = "/Alpha/Новый документ.docx"
+        token = _unsigned_jwt({"fileId": 76394, "filePath": file_path, "action": "track"})
+        payload = _jwt_payload(token)
+        self.assertEqual(payload["filePath"], file_path)
+        track = "https://cloud.example/apps/onlyoffice/track?doc=" + token
+        with patch("projects_app.office_dsh._storage_path_for_file_id", return_value=""):
+            resolved = resolve_document(self.staff, [track])
+        admin = resolve_document(
+            self.staff,
+            ["https://cloud.example/remote.php/dav/files/owner/Projects/Alpha/Новый документ.docx"],
+        )
+        self.assertEqual(resolved["project_id"], self.project.pk)
+        self.assertEqual(resolved["file_key"], admin["file_key"])
+
+    def test_share_relative_nested_path_keeps_the_child_workspace(self):
+        with patch("projects_app.office_dsh._storage_path_for_file_id", return_value=""):
+            with self.assertRaises(OfficeDshError) as caught:
+                resolve_document(self.staff, ["/Alpha/secret/doc.docx"])
+            self.assertEqual(caught.exception.status, 403)
+            resolved = resolve_document(self.other, ["/Alpha/secret/doc.docx"])
+        self.assertEqual(resolved["project_id"], self.other_project.pk)
 
     def test_login_keeps_plugin_origin_and_opener(self):
         origin = "http://127.0.0.1:8092"
