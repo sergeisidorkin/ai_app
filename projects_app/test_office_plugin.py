@@ -88,5 +88,6 @@ class OfficePluginPanelCspTests(TestCase):
         self.assertIn("frame-ancestors", csp)
         self.assertIn("'self'", csp)
         self.assertIn("https://office.imcmontanai.ru", csp)
+        self.assertIn("https://cloud.imcmontanai.ru", csp)
         self.assertNotIn("*", csp)
         self.assertContains(page, "Вставить с рецензированием")
