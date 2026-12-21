@@ -1,14 +1,16 @@
 """Staff bridge from the OnlyOffice panel to one DSH session per document.
 
-The plugin sends a document URL, never a workspace path. The bridge matches that
-URL to the longest ready ProjectWorkspace.disk_path, then hands the plugin a
-signed token. Every later turn checks the token again and opens the session
-only in that workspace's mount.
+The plugin sends a document URL, never a workspace path. The bridge resolves
+that URL to a Nextcloud storage path by file id or share-relative path, matches
+the longest ready ProjectWorkspace.disk_path, then hands the plugin a signed
+token. Every later turn checks the token again and opens the session only in
+that workspace's mount.
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from django.conf import settings
@@ -34,6 +36,14 @@ PRESETS = {
 }
 
 _PATH_AFTER = "/\\?#&"
+_FILE_ID_IN_TEXT = re.compile(
+    r"(?:/index\.php)?/f/(\d+)"
+    r"|/apps/onlyoffice/(\d+)(?:/|$|\?)"
+    r"|/apps/files/files/(\d+)"
+    r"|[?&](?:fileId|fileid|file_id)=(\d+)",
+    re.IGNORECASE,
+)
+_UNMATCHED_DOCUMENT = "Документ не лежит в готовом рабочем пространстве проекта."
 
 
 class OfficeDshError(Exception):
@@ -111,11 +121,7 @@ def resolve_document(user, document_urls):
         raise OfficeDshError("Плагин не передал адрес документа.", 400)
     match = _longest_ready_match(urls[:20])
     if match is None:
-        raise OfficeDshError(
-            "Документ не лежит в готовом рабочем пространстве проекта. "
-            "Плагин обслуживает только пространства, созданные после установки корня DSH.",
-            404,
-        )
+        raise OfficeDshError(_UNMATCHED_DOCUMENT, 404)
     workspace, file_key, relative = match
     if not user_can_use_workspace(user, workspace):
         raise OfficeDshError("Нет доступа к рабочему пространству этого документа.", 403)
@@ -272,6 +278,22 @@ def _longest_ready_match(document_urls):
     rows = list(ProjectWorkspace.objects.filter(dsh_ready=True).select_related("project", "created_by"))
     rows.sort(key=lambda row: len((row.disk_path or "").rstrip("/")), reverse=True)
     texts = list(_url_texts(document_urls))
+    match = _match_disk_paths(rows, texts)
+    if match is not None:
+        return match
+    resolved = []
+    for file_id in _file_ids_from_texts(texts):
+        path = _storage_path_for_file_id(file_id)
+        if path:
+            resolved.append(path)
+    if resolved:
+        match = _match_disk_paths(rows, resolved)
+        if match is not None:
+            return match
+    return _match_share_relative(rows, texts)
+
+
+def _match_disk_paths(rows, texts):
     for workspace in rows:
         disk_path = (workspace.disk_path or "").rstrip("/")
         relative = _relative_inside(texts, disk_path)
@@ -280,6 +302,126 @@ def _longest_ready_match(document_urls):
         file_key = hashlib.sha256(relative.encode()).hexdigest()
         return workspace, file_key, relative
     return None
+
+
+def _file_ids_from_texts(texts):
+    found = []
+    seen = set()
+    for text in texts:
+        value = str(text or "").strip()
+        ids = []
+        if value.isdigit():
+            ids.append(value)
+        elif value.startswith("/f/") and value[3:].strip("/").isdigit():
+            ids.append(value[3:].strip("/"))
+        for match in _FILE_ID_IN_TEXT.finditer(value):
+            ids.append(next(group for group in match.groups() if group))
+        for file_id in ids:
+            if file_id not in seen:
+                seen.add(file_id)
+                found.append(file_id)
+    return found
+
+
+def _storage_path_for_file_id(file_id):
+    try:
+        from nextcloud_app.api import NextcloudApiClient
+
+        client = NextcloudApiClient()
+        if not client.is_configured:
+            return ""
+        path = client.path_for_file_id(file_id)
+    except Exception:
+        return ""
+    return _normalize_storage_path(path)
+
+
+def _normalize_storage_path(path):
+    value = unquote(str(path or "")).replace("\\", "/").strip()
+    if not value:
+        return ""
+    if value.startswith("/files/"):
+        value = value[len("/files") :]
+    elif value.startswith("files/"):
+        value = "/" + value[len("files/") :]
+    if not value.startswith("/"):
+        value = "/" + value
+    if ".." in value.split("/"):
+        return ""
+    return value
+
+
+def _match_share_relative(rows, texts):
+    paths = []
+    seen = set()
+    for text in texts:
+        path = _share_relative_path(text)
+        if path and path not in seen:
+            seen.add(path)
+            paths.append(path)
+    if not paths:
+        return None
+    hits = []
+    for workspace in rows:
+        disk_path = (workspace.disk_path or "").rstrip("/")
+        folder = disk_path.rsplit("/", 1)[-1] if disk_path.startswith("/") else ""
+        if not folder or ".." in disk_path.split("/"):
+            continue
+        prefix = "/" + folder
+        for path in paths:
+            if path == prefix:
+                relative = ""
+            elif path.startswith(prefix + "/"):
+                relative = path[len(prefix) + 1 :]
+            else:
+                continue
+            hits.append((workspace, relative, disk_path))
+            break
+    if not hits:
+        return None
+    unique = []
+    seen_pk = set()
+    for hit in hits:
+        if hit[0].pk in seen_pk:
+            continue
+        seen_pk.add(hit[0].pk)
+        unique.append(hit)
+    if len(unique) > 1:
+        disks = [item[2] for item in unique]
+        nested = all(
+            all(left == right or left.startswith(right + "/") or right.startswith(left + "/") for right in disks)
+            for left in disks
+        )
+        if not nested:
+            return None
+        unique.sort(key=lambda item: len(item[2]), reverse=True)
+    workspace, relative, _disk = unique[0]
+    file_key = hashlib.sha256(relative.encode()).hexdigest()
+    return workspace, file_key, relative
+
+
+def _share_relative_path(text):
+    value = unquote(str(text or "")).replace("\\", "/").strip()
+    if not value or "://" in value:
+        parsed = urlsplit(str(text or ""))
+        value = unquote(parsed.path or "").replace("\\", "/").strip()
+        query_paths = []
+        for key in ("filePath", "filepath", "path"):
+            query_paths.extend(parse_qs(parsed.query).get(key, []))
+        for candidate in query_paths:
+            path = _share_relative_path(candidate)
+            if path:
+                return path
+    if not value or value.startswith("/f/") or value.startswith("/apps/") or value.startswith("/remote.php/"):
+        return ""
+    if not value.startswith("/"):
+        if "/" not in value:
+            return ""
+        value = "/" + value
+    value = value.split("?", 1)[0].split("#", 1)[0]
+    if ".." in value.split("/"):
+        return ""
+    return value
 
 
 def _relative_inside(texts, disk_path):

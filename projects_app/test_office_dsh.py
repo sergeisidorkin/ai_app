@@ -178,6 +178,74 @@ class OfficeDshBridgeTests(TestCase):
         with self.assertRaises(OfficeDshError) as caught:
             resolve_document(self.staff, ["https://cloud.example/remote.php/dav/files/owner/Other/doc.docx"])
         self.assertEqual(caught.exception.status, 404)
+        self.assertEqual(
+            caught.exception.message,
+            "Документ не лежит в готовом рабочем пространстве проекта.",
+        )
+        self.assertNotIn("корня DSH", caught.exception.message)
+
+    @patch(
+        "projects_app.office_dsh._storage_path_for_file_id",
+        return_value="/Projects/Alpha/09 Итоговый отчет/Новый документ.docx",
+    )
+    def test_nextcloud_file_id_url_maps_to_the_ready_workspace(self, lookup):
+        resolved = resolve_document(self.staff, ["https://cloud.example/f/76394"])
+        lookup.assert_called_with("76394")
+        self.assertEqual(resolved["project_id"], self.project.pk)
+        self.assertEqual(len(resolved["file_key"]), 64)
+
+    @patch(
+        "projects_app.office_dsh._storage_path_for_file_id",
+        return_value="/Projects/Alpha/09 Итоговый отчет/Новый документ.docx",
+    )
+    def test_index_php_file_id_url_maps_to_the_ready_workspace(self, lookup):
+        resolved = resolve_document(self.staff, ["https://cloud.example/index.php/f/76394"])
+        lookup.assert_called_with("76394")
+        self.assertEqual(resolved["project_id"], self.project.pk)
+
+    def test_share_relative_path_maps_to_the_ready_workspace(self):
+        resolved = resolve_document(
+            self.staff,
+            ["/Alpha/09 Итоговый отчет/Новый документ.docx"],
+        )
+        self.assertEqual(resolved["project_id"], self.project.pk)
+        admin = resolve_document(
+            self.staff,
+            ["https://cloud.example/remote.php/dav/files/owner/Projects/Alpha/09 Итоговый отчет/Новый документ.docx"],
+        )
+        self.assertEqual(resolved["file_key"], admin["file_key"])
+
+    def test_onlyoffice_open_url_uses_share_relative_filepath(self):
+        url = (
+            "https://cloud.example/apps/onlyoffice/76394"
+            "?filePath=/Alpha/09 Итоговый отчет/Новый документ.docx&inframe=true"
+        )
+        with patch("projects_app.office_dsh._storage_path_for_file_id", return_value=""):
+            resolved = resolve_document(self.staff, [url])
+        self.assertEqual(resolved["project_id"], self.project.pk)
+
+    def test_onlyoffice_download_url_needs_a_file_id(self):
+        download = "https://cloud.example/apps/onlyoffice/download?doc=encrypted-hash"
+        with self.assertRaises(OfficeDshError) as caught:
+            resolve_document(self.staff, [download])
+        self.assertEqual(caught.exception.status, 404)
+        with patch(
+            "projects_app.office_dsh._storage_path_for_file_id",
+            return_value="/Projects/Alpha/doc.docx",
+        ) as lookup:
+            resolved = resolve_document(self.staff, [download, "76394"])
+        lookup.assert_called_with("76394")
+        self.assertEqual(resolved["project_id"], self.project.pk)
+
+    @patch(
+        "projects_app.office_dsh._storage_path_for_file_id",
+        return_value="/Other/doc.docx",
+    )
+    def test_file_id_outside_ready_workspace_is_rejected(self, _lookup):
+        with self.assertRaises(OfficeDshError) as caught:
+            resolve_document(self.staff, ["/f/76394"])
+        self.assertEqual(caught.exception.status, 404)
+        self.assertNotIn("корня DSH", caught.exception.message)
 
     def test_login_keeps_plugin_origin_and_opener(self):
         origin = "http://127.0.0.1:8092"

@@ -7,6 +7,7 @@ import time
 from urllib.parse import quote
 from urllib.parse import unquote
 from urllib.parse import urlparse
+from xml.sax.saxutils import escape as xml_escape
 import xml.etree.ElementTree as ET
 
 import requests
@@ -54,7 +55,7 @@ class NextcloudApiClient:
     MAX_OCS_ATTEMPTS = 2
     MAX_DAV_ATTEMPTS = 2
     MAX_RETRY_SLEEP_SECONDS = 2.0
-    SAFE_RETRY_METHODS = {"GET", "HEAD", "OPTIONS", "PROPFIND", "REPORT"}
+    SAFE_RETRY_METHODS = {"GET", "HEAD", "OPTIONS", "PROPFIND", "REPORT", "SEARCH"}
     IDEMPOTENT_DAV_RETRY_METHODS = SAFE_RETRY_METHODS | {"PUT", "DELETE", "MKCOL"}
 
     _request_semaphore = None
@@ -493,6 +494,50 @@ class NextcloudApiClient:
             )
         start = max(int(offset or 0), 0)
         return items[start : start + max(int(limit or 0), 0)]
+
+    def path_for_file_id(self, file_id: str | int, owner_user_id: str = "") -> str:
+        """Return the storage path of a Nextcloud file id, or empty if it is missing."""
+        wanted = str(file_id or "").strip()
+        if not wanted.isdigit():
+            return ""
+        owner = str(owner_user_id or self.username or "").strip()
+        if not owner:
+            return ""
+        scope = f"/files/{quote(owner, safe='')}"
+        body = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<d:searchrequest xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">'
+            "<d:basicsearch>"
+            "<d:select><d:prop><d:displayname/><oc:fileid/></d:prop></d:select>"
+            "<d:from><d:scope>"
+            f"<d:href>{xml_escape(scope)}</d:href>"
+            "<d:depth>infinity</d:depth>"
+            "</d:scope></d:from>"
+            "<d:where><d:eq>"
+            "<d:prop><oc:fileid/></d:prop>"
+            f"<d:literal>{xml_escape(wanted)}</d:literal>"
+            "</d:eq></d:where>"
+            "<d:orderby/>"
+            "</d:basicsearch>"
+            "</d:searchrequest>"
+        )
+        response = self._dav_request(
+            "SEARCH",
+            f"{self.base_url}/remote.php/dav/",
+            headers={"Content-Type": "text/xml; charset=utf-8"},
+            data=body.encode("utf-8"),
+            allow_statuses={207, 404},
+        )
+        if response.status_code == 404 or not response.content:
+            return ""
+        root = ET.fromstring(response.content)
+        ns = {"d": "DAV:"}
+        for node in root.findall("d:response", ns):
+            href = node.findtext("d:href", default="", namespaces=ns)
+            item_path = self._extract_cloud_path(owner, href)
+            if item_path and item_path != "/":
+                return item_path
+        return ""
 
     def upload_file(self, owner_user_id: str, path: str, data: bytes, *, overwrite: bool = True) -> bool:
         normalized = self._normalize_folder_path(path)
