@@ -47,6 +47,8 @@ OPEN_DOCUMENT_MESSAGE = (
 DELETE_DENIED_MESSAGE = "Удаление файлов через персональную консоль запрещено."
 FILE_ID_NOT_FOUND_MESSAGE = "Файл с этим id не найден в доступных папках Nextcloud."
 PATH_ARGUMENT_KEYS = ("path", "source_path", "destination_path", "scope")
+CREATE_PATH_TOOLS = frozenset({"nc_webdav_create_directory", "nc_webdav_write_file"})
+DESTINATION_PATH_TOOLS = frozenset({"nc_webdav_move_resource", "nc_webdav_copy_resource"})
 FILE_ID_REF = re.compile(
     r"^(?:https?://[^/\s]+)?/?(?:index\.php/)?f/(\d+)/?$"
     r"|^(\d+)$",
@@ -338,16 +340,36 @@ def resolve_file_id_path(handler: BaseHTTPRequestHandler, payload: dict, file_id
     raise ValueError(FILE_ID_NOT_FOUND_MESSAGE)
 
 
+def _is_bare_file_id(value) -> bool:
+    return str(value or "").strip().isdigit()
+
+
+def should_resolve_file_id_argument(tool_name: str, key: str, value) -> bool:
+    if not file_id_from_ref(value):
+        return False
+    if not _is_bare_file_id(value):
+        return True
+    if key == "destination_path":
+        return False
+    if tool_name in DESTINATION_PATH_TOOLS and key not in {"source_path", "path"}:
+        return False
+    if tool_name in CREATE_PATH_TOOLS:
+        return False
+    return True
+
+
 def rewrite_file_id_arguments(handler: BaseHTTPRequestHandler, payload: dict) -> bool:
+    tool_name = tool_name_from_rpc(payload)
     arguments = tool_arguments_from_rpc(payload)
     resolved = {}
     changed = False
     for key in PATH_ARGUMENT_KEYS:
         if key not in arguments:
             continue
-        file_id = file_id_from_ref(arguments.get(key))
-        if not file_id:
+        value = arguments.get(key)
+        if not should_resolve_file_id_argument(tool_name, key, value):
             continue
+        file_id = file_id_from_ref(value)
         if file_id not in resolved:
             resolved[file_id] = resolve_file_id_path(handler, payload, file_id)
         arguments[key] = resolved[file_id]

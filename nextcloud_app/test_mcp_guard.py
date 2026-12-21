@@ -264,6 +264,94 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
             "76394",
         ), "376300020RU SS Милькан/09 Итоговый отчет/Новый документ.docx")
 
+    def test_numeric_create_and_destination_paths_stay_literal(self):
+        guard = _load_guard_app()
+        resolved_ids = []
+
+        def fake_resolve(handler, payload, file_id):
+            resolved_ids.append(file_id)
+            return "resolved/" + file_id
+
+        guard.resolve_file_id_path = fake_resolve
+
+        create_payload = {
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "nc_webdav_create_directory",
+                "arguments": {"path": "2027"},
+            },
+        }
+        self.assertFalse(guard.rewrite_file_id_arguments(None, create_payload))
+        self.assertEqual(create_payload["params"]["arguments"]["path"], "2027")
+
+        write_payload = {
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "nc_webdav_write_file",
+                "arguments": {"path": "2027", "content": "x"},
+            },
+        }
+        self.assertFalse(guard.rewrite_file_id_arguments(None, write_payload))
+        self.assertEqual(write_payload["params"]["arguments"]["path"], "2027")
+
+        move_payload = {
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": {
+                "name": "nc_webdav_move_resource",
+                "arguments": {"source_path": "76394", "destination_path": "2027"},
+            },
+        }
+        self.assertTrue(guard.rewrite_file_id_arguments(None, move_payload))
+        self.assertEqual(move_payload["params"]["arguments"]["source_path"], "resolved/76394")
+        self.assertEqual(move_payload["params"]["arguments"]["destination_path"], "2027")
+
+        copy_payload = {
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "tools/call",
+            "params": {
+                "name": "nc_webdav_copy_resource",
+                "arguments": {
+                    "source_path": "/f/76394",
+                    "destination_path": "2027",
+                },
+            },
+        }
+        self.assertTrue(guard.rewrite_file_id_arguments(None, copy_payload))
+        self.assertEqual(copy_payload["params"]["arguments"]["source_path"], "resolved/76394")
+        self.assertEqual(copy_payload["params"]["arguments"]["destination_path"], "2027")
+
+        read_payload = {
+            "jsonrpc": "2.0",
+            "id": 15,
+            "method": "tools/call",
+            "params": {
+                "name": "nc_webdav_read_file",
+                "arguments": {"path": "76394"},
+            },
+        }
+        self.assertTrue(guard.rewrite_file_id_arguments(None, read_payload))
+        self.assertEqual(read_payload["params"]["arguments"]["path"], "resolved/76394")
+
+        share_payload = {
+            "jsonrpc": "2.0",
+            "id": 16,
+            "method": "tools/call",
+            "params": {
+                "name": "nc_webdav_edit_file",
+                "arguments": {"path": "/f/76394", "edits": []},
+            },
+        }
+        self.assertTrue(guard.rewrite_file_id_arguments(None, share_payload))
+        self.assertEqual(share_payload["params"]["arguments"]["path"], "resolved/76394")
+        self.assertEqual(resolved_ids, ["76394", "76394", "76394", "76394"])
+
     def test_sse_upstream_is_forwarded_before_close(self):
         guard = _load_guard_app()
 
