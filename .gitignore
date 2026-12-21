@@ -30,6 +30,10 @@ deploy/ollama/data/
 deploy/nextcloud/nextcloud.local.env
 deploy/nextcloud/local-data/
 deploy/onlyoffice/onlyoffice.local.env
+deploy/opencode/data/
+deploy/nextcloud-mcp/nextcloud-mcp.env
+deploy/nextcloud-mcp/nextcloud-mcp.local.env
+deploy/nextcloud-mcp/local-data/
 office_addin_server/
 
 TPGR_Module_CP1251.bas

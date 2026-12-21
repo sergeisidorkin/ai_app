@@ -23,14 +23,17 @@ EDIT_FILE_DESCRIPTION = (
     "Works for plain UTF-8 text files and for .docx Word documents. "
     "Send only the passage to replace and its replacement, not the whole file. "
     "Each edit replaces old_string with new_string. old_string must match the "
-    "current file text exactly and must occur once unless replace_all is true. "
+    "current visible document text exactly and must occur once unless replace_all is true. "
+    "For .docx, use the extracted paragraph text, not XML and not the file name. "
     "Pass if_match from an earlier nc_webdav_read_file when you have the etag. "
     "PDFs, spreadsheets, images, audio, video and archives are refused. "
     "path may be a Nextcloud path, a numeric file id, or a /f/<id> link."
 )
 READ_FILE_DESCRIPTION = (
     "Read a file from Nextcloud. path may be a Nextcloud path, a numeric "
-    "file id, or a /f/<id> share link."
+    "file id, or a /f/<id> share link. For .docx Word documents the default "
+    "reply is the visible paragraph text, plus the etag for a later edit. "
+    "Use parse_document=raw only when the raw file bytes are required."
 )
 
 ElementTree.register_namespace("w", W_NS)
@@ -227,3 +230,14 @@ def decode_raw_docx(read_payload: dict) -> tuple[bytes, str]:
 
 def encode_docx(document: bytes) -> str:
     return base64.b64encode(document).decode("ascii")
+
+
+def extract_docx_text(document: bytes) -> str:
+    source = zipfile.ZipFile(io.BytesIO(document))
+    try:
+        xml = source.read("word/document.xml")
+    except KeyError as exc:
+        raise ValueError("docx is missing word/document.xml") from exc
+    root = ElementTree.fromstring(xml)
+    source.close()
+    return "\n".join(_paragraph_text(item) for item in _document_paragraphs(root))

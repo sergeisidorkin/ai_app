@@ -10,6 +10,10 @@ ALLOWED_HOSTS = env.list(
 )
 if "ai.imcmontanai.ru" not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append("ai.imcmontanai.ru")
+# The MCP guard calls Django on the unix socket with Host localhost.
+for _internal_host in ("localhost", "127.0.0.1"):
+    if _internal_host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(_internal_host)
 CSRF_TRUSTED_ORIGINS = env.list(
     "CSRF_TRUSTED_ORIGINS",
     default=["https://imcmontanai.ru", "https://www.imcmontanai.ru"],

@@ -120,13 +120,25 @@ def _issue_virtual_key(console: PersonalAiConsole) -> str:
             kwargs["models"] = models
         body = client.generate_user_key(console.user, **kwargs)
     except LiteLLMError as exc:
-        raise AiConsoleError("Не удалось выпустить ключ LiteLLM.", status=503) from exc
+        fallback = _local_master_key_fallback()
+        if not fallback:
+            raise AiConsoleError("Не удалось выпустить ключ LiteLLM.", status=503) from exc
+        key = fallback
+        console.litellm_virtual_key_encrypted = encrypt_secret(key)
+        console.litellm_key_alias = "local-master-key"
+        return key
     key = str(body.get("key") or "").strip()
     if not key:
         raise AiConsoleError("Не удалось выпустить ключ LiteLLM.", status=503)
     console.litellm_virtual_key_encrypted = encrypt_secret(key)
     console.litellm_key_alias = litellm_key_alias(console.user)
     return key
+
+
+def _local_master_key_fallback() -> str:
+    if not getattr(settings, "AI_CONSOLE_ALLOW_MASTER_KEY_FALLBACK", False):
+        return ""
+    return str(getattr(settings, "LITELLM_MASTER_KEY", "") or "").strip()
 
 
 def provision_console_secrets(console: PersonalAiConsole) -> PersonalAiConsole:

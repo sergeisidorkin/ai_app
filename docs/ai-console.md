@@ -22,10 +22,8 @@ auth check, and nginx sends the browser to the wake page. Drafts stay in
 `/workspace/drafts` and can be uploaded to Nextcloud
 `99_AI_Черновики/<username>/`.
 
-The console tab uses the IMC Montan globe icon, the document title is
-**IMC Montan AI**, and the OpenCode wordmark on the new-session screen is
-covered by the in-container brand proxy. Host nginx stays a plain
-authenticated reverse proxy.
+The console tab uses the IMC Montan globe icon, and the document title is
+**IMC Montan AI**. Host nginx stays a plain authenticated reverse proxy.
 
 A console opens only when `PersonalAiConsole.enabled` is true.
 `AI_CONSOLE_AUTO_PROVISION_STAFF` stays off in production. Superusers
@@ -78,3 +76,8 @@ Phase 2 file access through Nextcloud MCP is documented in
 `docs/nextcloud-mcp.md`. The OnlyOffice OpenCode bridge and the thin
 plugin are documented in `docs/office-ai.md`. Project mounts for personal
 consoles stay read-only.
+
+The local stand is described in `docs/office-ai.md`. It uses
+`deploy/opencode/opencode-ctl-local.sh` and a console proxy on
+`http://127.0.0.1:8010`. Production still wakes containers through
+`sudo /opt/opencode/opencode-ctl.sh`.

@@ -45,6 +45,9 @@ OPEN_DOCUMENT_MESSAGE = (
     "или сохраните новый файл-черновик."
 )
 DELETE_DENIED_MESSAGE = "Удаление файлов через персональную консоль запрещено."
+LOCK_CHECK_FAILED_MESSAGE = (
+    "Не удалось проверить, открыт ли файл в OnlyOffice; запись отклонена."
+)
 FILE_ID_NOT_FOUND_MESSAGE = "Файл с этим id не найден в доступных папках Nextcloud."
 PATH_ARGUMENT_KEYS = ("path", "source_path", "destination_path", "scope")
 CREATE_PATH_TOOLS = frozenset({"nc_webdav_create_directory", "nc_webdav_write_file"})
@@ -108,6 +111,15 @@ def tool_arguments_from_rpc(payload) -> dict:
     return arguments if isinstance(arguments, dict) else {}
 
 
+def tool_params_from_rpc(payload, name: str, arguments: dict) -> dict:
+    params = {"name": name, "arguments": arguments}
+    original = payload.get("params") if isinstance(payload, dict) else None
+    meta = original.get("_meta") if isinstance(original, dict) else None
+    if isinstance(meta, dict):
+        params["_meta"] = meta
+    return params
+
+
 def is_read_tool(name: str) -> bool:
     return name in READ_TOOLS
 
@@ -131,14 +143,25 @@ def send_json(handler: BaseHTTPRequestHandler, payload, status: int = 200) -> No
     handler.wfile.write(raw)
 
 
+def tool_call_result(content, *, is_error: bool, structured=None) -> dict:
+    result = {
+        "resultType": "complete",
+        "content": content,
+        "isError": is_error,
+    }
+    if structured is not None:
+        result["structuredContent"] = structured
+    return result
+
+
 def blocked_rpc_response(request_id, message: str) -> dict:
     return {
         "jsonrpc": "2.0",
         "id": request_id,
-        "result": {
-            "content": [{"type": "text", "text": message}],
-            "isError": True,
-        },
+        "result": tool_call_result(
+            [{"type": "text", "text": message}],
+            is_error=True,
+        ),
     }
 
 
@@ -243,7 +266,7 @@ def inspect_rpc_for_guard(payload) -> dict | None:
         return {
             "allowed": False,
             "status": "error",
-            "message": OPEN_DOCUMENT_MESSAGE,
+            "message": LOCK_CHECK_FAILED_MESSAGE,
             "path": "",
         }
     if decision.get("allowed"):
@@ -259,6 +282,27 @@ def _upstream_is_stream(handler: BaseHTTPRequestHandler, response) -> bool:
         return True
     transfer = (response.getheader("Transfer-Encoding") or "").lower()
     return response.getheader("Content-Length") is None and "chunked" in transfer
+
+
+def upstream_headers(handler: BaseHTTPRequestHandler, payload: dict) -> dict:
+    headers = {}
+    for key, value in handler.headers.items():
+        lower = key.lower()
+        if lower in {"host", "content-length", "mcp-method", "mcp-name"}:
+            continue
+        if lower.startswith("mcp-param-"):
+            continue
+        headers[key] = value
+    headers["Content-Type"] = "application/json"
+    headers["Accept"] = "application/json, text/event-stream"
+    method = str(payload.get("method") or "")
+    if method:
+        headers["Mcp-Method"] = method
+    params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    name = params.get("name") or params.get("uri")
+    if name:
+        headers["Mcp-Name"] = str(name)
+    return headers
 
 
 def file_id_from_ref(value) -> str:
@@ -381,13 +425,7 @@ def call_upstream_rpc(handler: BaseHTTPRequestHandler, payload: dict) -> dict:
     parsed = urlparse(UPSTREAM_URL)
     path = handler.path or "/mcp"
     body = json.dumps(payload).encode("utf-8")
-    headers = {
-        key: value
-        for key, value in handler.headers.items()
-        if key.lower() not in {"host", "content-length"}
-    }
-    headers["Content-Type"] = "application/json"
-    headers["Accept"] = "application/json, text/event-stream"
+    headers = upstream_headers(handler, payload)
     if parsed.scheme == "https":
         conn = HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=120)
     else:
@@ -399,6 +437,51 @@ def call_upstream_rpc(handler: BaseHTTPRequestHandler, payload: dict) -> dict:
         return office_edit.parse_mcp_http_body(response.getheader("Content-Type") or "", raw)
     finally:
         conn.close()
+
+
+def handle_docx_read(handler: BaseHTTPRequestHandler, payload: dict) -> None:
+    arguments = tool_arguments_from_rpc(payload)
+    path = str(arguments.get("path") or "")
+    try:
+        read_rpc = call_upstream_rpc(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": "guard-docx-read",
+                "method": "tools/call",
+                "params": tool_params_from_rpc(
+                    payload,
+                    "nc_webdav_read_file",
+                    {"path": path, "parse_document": "raw"},
+                ),
+            },
+        )
+        raw_payload = office_edit.tool_result_payload(read_rpc)
+        document, etag = office_edit.decode_raw_docx(raw_payload)
+        text = office_edit.extract_docx_text(document)
+        result = {
+            "path": path,
+            "etag": etag or raw_payload.get("etag"),
+            "size": raw_payload.get("size") or len(document),
+            "content": text,
+            "content_format": "text",
+            "parsed": True,
+            "success": True,
+        }
+        send_json(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": payload.get("id"),
+                "result": tool_call_result(
+                    [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
+                    is_error=False,
+                    structured=result,
+                ),
+            },
+        )
+    except Exception as exc:
+        send_json(handler, blocked_rpc_response(payload.get("id"), str(exc)))
 
 
 def handle_docx_edit(handler: BaseHTTPRequestHandler, payload: dict) -> None:
@@ -413,10 +496,11 @@ def handle_docx_edit(handler: BaseHTTPRequestHandler, payload: dict) -> None:
                 "jsonrpc": "2.0",
                 "id": "guard-docx-read",
                 "method": "tools/call",
-                "params": {
-                    "name": "nc_webdav_read_file",
-                    "arguments": {"path": path, "parse_document": "raw"},
-                },
+                "params": tool_params_from_rpc(
+                    payload,
+                    "nc_webdav_read_file",
+                    {"path": path, "parse_document": "raw"},
+                ),
             },
         )
         document, etag = office_edit.decode_raw_docx(office_edit.tool_result_payload(read_rpc))
@@ -429,15 +513,16 @@ def handle_docx_edit(handler: BaseHTTPRequestHandler, payload: dict) -> None:
                 "jsonrpc": "2.0",
                 "id": "guard-docx-write",
                 "method": "tools/call",
-                "params": {
-                    "name": "nc_webdav_write_file",
-                    "arguments": {
+                "params": tool_params_from_rpc(
+                    payload,
+                    "nc_webdav_write_file",
+                    {
                         "path": path,
                         "content": office_edit.encode_docx(updated),
                         "content_type": office_edit.DOCX_CONTENT_TYPE,
                         "if_match": etag or if_match or "*",
                     },
-                },
+                ),
             },
         )
         written = office_edit.tool_result_payload(write_rpc)
@@ -457,11 +542,11 @@ def handle_docx_edit(handler: BaseHTTPRequestHandler, payload: dict) -> None:
             {
                 "jsonrpc": "2.0",
                 "id": payload.get("id"),
-                "result": {
-                    "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
-                    "structuredContent": result,
-                    "isError": False,
-                },
+                "result": tool_call_result(
+                    [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
+                    is_error=False,
+                    structured=result,
+                ),
             },
         )
     except Exception as exc:
@@ -608,9 +693,13 @@ class GuardHandler(BaseHTTPRequestHandler):
             proxy_tools_list(self, body)
             return
         arguments = tool_arguments_from_rpc(payload) if payload is not None else {}
-        if tool_name_from_rpc(payload) == "nc_webdav_edit_file" and office_edit.is_docx_path(
-            str(arguments.get("path") or "")
-        ):
+        tool_name = tool_name_from_rpc(payload)
+        path = str(arguments.get("path") or "")
+        if tool_name == "nc_webdav_read_file" and office_edit.is_docx_path(path):
+            if str(arguments.get("parse_document") or "auto") != "raw":
+                handle_docx_read(self, payload)
+                return
+        if tool_name == "nc_webdav_edit_file" and office_edit.is_docx_path(path):
             handle_docx_edit(self, payload)
             return
         proxy_upstream(self, body)

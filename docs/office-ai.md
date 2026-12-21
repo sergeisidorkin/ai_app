@@ -42,6 +42,27 @@ files, and runs `deploy/onlyoffice/install-plugins.sh`. That script
 installs the new Project panel GUID and removes the previous one.
 Deploy does not reload nginx and does not change `/opt/dsh`.
 
+## Local stand
+
+The local polygon uses the same pattern as local Nextcloud, OnlyOffice, and
+DSH mounts. `settings.local` points Django at repo-local helpers.
+`settings.prod` still uses `/opt/opencode`, sudo, davfs, and host nginx.
+
+1. Keep local Nextcloud and OnlyOffice up: `./scripts/dev_nextcloud_up.sh`
+   and `./scripts/dev_onlyoffice_up.sh`.
+2. Prepare the personal-console stand: `./scripts/dev_opencode_up.sh`.
+3. Start Django with `./scripts/dev_up.sh` so it reads `.env.dev` and
+   listens on `0.0.0.0:8000`.
+4. Start MCP: `./scripts/dev_nextcloud_mcp_up.sh`. The local script enables
+   Nextcloud `oidc` and `user_oidc`, then writes a local OIDC client into
+   the gitignored `nextcloud-mcp.env`.
+5. Open a project document from local Nextcloud. The Project panel talks
+   to `http://127.0.0.1:8000`. The personal console UI is
+   `http://127.0.0.1:8010`.
+
+The local helper copies project folders from the local Nextcloud data
+directory. It does not install davfs, iptables, or `/opt/opencode`.
+
 ## Remaining one-time checks
 
 1. If the live `imcmontanai.ru` site still buffers `/`, add the

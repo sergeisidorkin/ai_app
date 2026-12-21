@@ -46,14 +46,19 @@ def run_ctl(args: list[str], *, stdin: str | None = None, timeout: float | None 
     return completed.stdout or ""
 
 
+def _start_timeout() -> float:
+    configured = float(getattr(settings, "AI_CONSOLE_CTL_TIMEOUT", 30) or 30)
+    return max(60.0, configured)
+
+
 def ensure_container(user_id: int, slot: int, descriptor: dict[str, Any]) -> None:
     payload = json.dumps(descriptor, ensure_ascii=False)
-    run_ctl(["ensure", str(int(user_id)), str(int(slot))], stdin=payload, timeout=60)
+    run_ctl(["ensure", str(int(user_id)), str(int(slot))], stdin=payload, timeout=_start_timeout())
 
 
 def sync_mounts(user_id: int, descriptor: dict[str, Any]) -> None:
     payload = json.dumps(descriptor, ensure_ascii=False)
-    run_ctl(["sync-mounts", str(int(user_id))], stdin=payload, timeout=60)
+    run_ctl(["sync-mounts", str(int(user_id))], stdin=payload, timeout=_start_timeout())
 
 
 def touch_container(user_id: int) -> None:
