@@ -333,12 +333,7 @@ class AiConsoleDeployFilesTests(SimpleTestCase):
         self.assertIn("OPENCODE_INTERNAL_PORT", entrypoint)
         self.assertIn("opencode-brand-proxy", entrypoint)
         self.assertIn("IMC Montan AI", overlay)
-        self.assertIn("imc-opencode-wordmark-cover", overlay)
-        self.assertIn("#ffffff", overlay)
-        self.assertIn("#161616", overlay)
-        self.assertIn("Хронология", overlay)
-        self.assertIn('[role="listbox"]', overlay)
-        self.assertNotIn("--bg-surface", overlay)
+        self.assertNotIn("imc-opencode-wordmark-cover", overlay)
         self.assertTrue((self.root / "deploy" / "opencode" / "branding" / "favicon-32.png").is_file())
         self.assertTrue((self.root / "deploy" / "opencode" / "branding" / "favicon.svg").is_file())
 

@@ -3,7 +3,7 @@
 
 The proxy listens on the published container port, forwards API traffic to
 the local OpenCode server, replaces tab icons, and injects a small overlay
-that hides the OpenCode wordmark on the new-session screen.
+that sets the document title to IMC Montan AI.
 """
 
 from __future__ import annotations
