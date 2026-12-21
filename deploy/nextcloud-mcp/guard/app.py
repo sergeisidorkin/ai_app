@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import socket
 import ssl
 import sys
@@ -44,6 +45,15 @@ OPEN_DOCUMENT_MESSAGE = (
     "или сохраните новый файл-черновик."
 )
 DELETE_DENIED_MESSAGE = "Удаление файлов через персональную консоль запрещено."
+FILE_ID_NOT_FOUND_MESSAGE = "Файл с этим id не найден в доступных папках Nextcloud."
+PATH_ARGUMENT_KEYS = ("path", "source_path", "destination_path", "scope")
+CREATE_PATH_TOOLS = frozenset({"nc_webdav_create_directory", "nc_webdav_write_file"})
+DESTINATION_PATH_TOOLS = frozenset({"nc_webdav_move_resource", "nc_webdav_copy_resource"})
+FILE_ID_REF = re.compile(
+    r"^(?:https?://[^/\s]+)?/?(?:index\.php/)?f/(\d+)/?$"
+    r"|^(\d+)$",
+    re.IGNORECASE,
+)
 
 READ_TOOLS = frozenset(
     {
@@ -249,6 +259,122 @@ def _upstream_is_stream(handler: BaseHTTPRequestHandler, response) -> bool:
         return True
     transfer = (response.getheader("Transfer-Encoding") or "").lower()
     return response.getheader("Content-Length") is None and "chunked" in transfer
+
+
+def file_id_from_ref(value) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    match = FILE_ID_REF.match(text)
+    if not match:
+        return ""
+    return match.group(1) or match.group(2) or ""
+
+
+def _listed_items(payload: dict) -> list:
+    for key in ("results", "files"):
+        items = payload.get(key)
+        if isinstance(items, list):
+            return items
+    return []
+
+
+def _path_for_file_id(items: list, file_id: str) -> str:
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("file_id") or "") == str(file_id) and item.get("path"):
+            return str(item["path"])
+    return ""
+
+
+def resolve_file_id_path(handler: BaseHTTPRequestHandler, payload: dict, file_id: str) -> str:
+    search_rpc = call_upstream_rpc(
+        handler,
+        {
+            "jsonrpc": "2.0",
+            "id": "guard-file-id-search",
+            "method": "tools/call",
+            "params": {
+                "name": "nc_webdav_search_files",
+                "arguments": {"limit": 5000},
+            },
+        },
+    )
+    try:
+        found = _path_for_file_id(
+            _listed_items(office_edit.tool_result_payload(search_rpc)),
+            file_id,
+        )
+        if found:
+            return found
+    except Exception:
+        pass
+    pending = [""]
+    seen = set()
+    while pending:
+        current = pending.pop(0)
+        if current in seen:
+            continue
+        seen.add(current)
+        list_rpc = call_upstream_rpc(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": "guard-file-id-list",
+                "method": "tools/call",
+                "params": {
+                    "name": "nc_webdav_list_directory",
+                    "arguments": {"path": current},
+                },
+            },
+        )
+        listing = office_edit.tool_result_payload(list_rpc)
+        items = _listed_items(listing)
+        found = _path_for_file_id(items, file_id)
+        if found:
+            return found
+        for item in items:
+            if isinstance(item, dict) and item.get("is_directory") and item.get("path"):
+                pending.append(str(item["path"]))
+    raise ValueError(FILE_ID_NOT_FOUND_MESSAGE)
+
+
+def _is_bare_file_id(value) -> bool:
+    return str(value or "").strip().isdigit()
+
+
+def should_resolve_file_id_argument(tool_name: str, key: str, value) -> bool:
+    if not file_id_from_ref(value):
+        return False
+    if not _is_bare_file_id(value):
+        return True
+    if key == "destination_path":
+        return False
+    if tool_name in DESTINATION_PATH_TOOLS and key not in {"source_path", "path"}:
+        return False
+    if tool_name in CREATE_PATH_TOOLS:
+        return False
+    return True
+
+
+def rewrite_file_id_arguments(handler: BaseHTTPRequestHandler, payload: dict) -> bool:
+    tool_name = tool_name_from_rpc(payload)
+    arguments = tool_arguments_from_rpc(payload)
+    resolved = {}
+    changed = False
+    for key in PATH_ARGUMENT_KEYS:
+        if key not in arguments:
+            continue
+        value = arguments.get(key)
+        if not should_resolve_file_id_argument(tool_name, key, value):
+            continue
+        file_id = file_id_from_ref(value)
+        if file_id not in resolved:
+            resolved[file_id] = resolve_file_id_path(handler, payload, file_id)
+        arguments[key] = resolved[file_id]
+        changed = True
+    return changed
 
 
 def call_upstream_rpc(handler: BaseHTTPRequestHandler, payload: dict) -> dict:
@@ -461,6 +587,13 @@ class GuardHandler(BaseHTTPRequestHandler):
                 payload = json.loads(body.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 payload = None
+        if isinstance(payload, dict) and tool_name_from_rpc(payload):
+            try:
+                if rewrite_file_id_arguments(self, payload):
+                    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            except Exception as exc:
+                send_json(self, blocked_rpc_response(payload.get("id"), str(exc)))
+                return
         decision = inspect_rpc_for_guard(payload) if payload is not None else None
         if decision is not None:
             name = tool_name_from_rpc(payload)
