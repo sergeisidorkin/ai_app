@@ -102,30 +102,39 @@ echo "Removed previous OnlyOffice Project panel $OLD_PROJECT_GUID"
 # The community image does not ship the AI tab. The plugin is staged on the host,
 # and the editor shows the tab only when this guid is in autostart.
 AI_GUID='asc.{9DC93CDB-B576-4F0C-B55E-FCC9C48DD007}'
-ai_autostart="$(docker exec -i "$CONTAINER" python3 - "$AI_GUID" <<'PY'
+IMC_GUID='asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}'
+ai_autostart="$(docker exec -i "$CONTAINER" python3 - "$AI_GUID" "$IMC_GUID" <<'PY'
 import json
 import sys
 from pathlib import Path
 
-guid = sys.argv[1]
 path = Path("/etc/onlyoffice/documentserver/local.json")
 data = json.loads(path.read_text())
 coauthoring = data.setdefault("services", {}).setdefault("CoAuthoring", {})
 plugins = coauthoring.setdefault("plugins", {})
 current = list(plugins.get("autostart") or [])
-if guid in current:
-    print("present")
-    raise SystemExit(0)
-current.append(guid)
+added = False
+for guid in sys.argv[1:]:
+    if guid in current:
+        continue
+    current.append(guid)
+    added = True
 plugins["autostart"] = current
 plugins.setdefault("uri", "/sdkjs-plugins")
-path.write_text(json.dumps(data, indent=2) + "\n")
-print("added")
+if added:
+    path.write_text(json.dumps(data, indent=2) + "\n")
+print("added" if added else "present")
 PY
 )"
 echo "OnlyOffice AI plugin autostart: ${ai_autostart}"
 if [[ "$ai_autostart" == "added" ]]; then
   docker exec "$CONTAINER" supervisorctl restart ds:docservice
+fi
+
+panel_state="$(docker exec -i "$CONTAINER" python3 - < "$REPO_DIR/deploy/onlyoffice/keep_panel_closed.py")"
+echo "IMC AI panel stays closed: ${panel_state}"
+if [[ "$panel_state" == "reload" ]]; then
+  docker exec "$CONTAINER" nginx -s reload
 fi
 
 # The editor service worker caches sdkjs-plugins for the life of the build

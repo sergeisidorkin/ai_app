@@ -1,12 +1,16 @@
 {
-  "name": "Проект",
+  "name": "IMC AI",
+  "nameTranslations": {
+    "en": "IMC AI",
+    "ru": "IMC AI"
+  },
   "guid": "asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}",
   "baseUrl": "",
   "variations": [
     {
       "description": "Вопрос к документам рабочего пространства проекта",
       "url": "index.html",
-      "icons": "resources/img/icon%scale%(100|200).png",
+      "icons": "resources/%theme-type%(light|dark)/icon%scale%(default).png",
       "isViewer": false,
       "EditorsSupport": ["word"],
       "isVisual": true,

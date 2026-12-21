@@ -7,7 +7,12 @@ backend.
 The plugin in `onlyoffice/ai-panel/` is a thin JS bridge. It loads
 `/office/ai-panel-ui/` in an iframe, accepts `postMessage` only from
 `https://imcmontanai.ru` or `http://127.0.0.1:8000`, captures the live
-document, and applies edits with track revisions.
+document, and applies edits with track revisions. When the answer contains an
+`office-js` block, the plugin runs that Document API script in the editor
+as a co-author: assistant track revisions stay on for the call under the
+name IMC Montan AI, and the change is one undo step. The plugin keeps the
+editor from crashing when it paints that review color. The open file is still
+not rewritten on disk.
 
 ## Flags
 
@@ -18,15 +23,65 @@ document, and applies edits with track revisions.
 
 ## URLs
 
-- `/office/ai/bootstrap/` — same login popup as the DSH bridge; the iframe
-  origin (`https://imcmontanai.ru` or `http://127.0.0.1:8000`) is allowed
+- `/office/ai/bootstrap/` — login popup kept for rollback; the IMC AI panel
+  no longer opens it
 - `/office/ai/resolve/` — document token from the existing workspace match
+- `/office/ai/ready/` — starts the personal console when the panel opens
+  and returns the OpenCode session link for that document chat
+- `/office/ai/models/` — lists the personal-console models for the document
+  session and the model currently selected for the answer
+- `/office/ai/models/select/` — switches that document session to the chosen
+  model and answer variant
 - `/office/ai/heartbeat/` — renews the OnlyOffice open-document lock
 - `/office/ai/turns/` — starts the personal console, writes
   `live-context/<file_key>.md`, and reserves the turn
 - `/office/ai/stream/<turn_id>/` — opens the OpenCode event stream, then
   submits the prompt and proxies token events
-- `/office/ai-panel-ui/` and `/office/ai/panel-ui/` — iframe chat UI
+- `/office/ai-panel-ui/` and `/office/ai/panel-ui/` — iframe chat UI.
+  The page is served only to a signed-in staff user and embeds a user token,
+  so the panel connects to the personal console as soon as it opens.
+  The panel renders answers with vendored `marked` and `DOMPurify`, shows
+  the question immediately, and streams OpenCode reasoning, tool, and step
+  statuses. The composer follows the OpenCode chat: a two-line input, the
+  same 8px corners, a model picker under the field whose gray selection area
+  hugs the model name while the picker is open and disappears after the picker
+  closes, with the effort label lighter than the model name, input text aligned
+  with the model name, and a 28px send control
+  with the same arrow and stop-square size as OpenCode. The send control has
+  three OpenCode states: a gray button with a light arrow when the field is
+  empty, a dark button with a light arrow when text is entered, and a dark
+  button with a light stop square while the answer is being prepared. The
+  model-list chevron uses the
+  OpenCode glyph, and each model row shows the OpenCode provider icon,
+  including the DeepSeek whale. The
+  picker shows the same effort labels as OpenCode on the model button, in the
+  list, and in the effort row under the list. Hovering an effort option darkens
+  it the same way as a model row.   Opening the picker and choosing a
+  model update immediately from the cached catalog, then the personal console
+  stores the choice. The model button stays available after the console
+  connects, and a click reloads the catalog if the list did not arrive. The
+  button shows the catalog name, including when the session only has the raw
+  model id. While an answer is waiting, the panel shows the status
+  text without a blinking caret.
+  The header icon «Открыть этот же чат в полной консоли» sits between the
+  panel collapse and close buttons, the same place as the Chatbot plugin
+  header icon, and opens that document session through `/ai-console/`.
+  The input placeholder is «Задайте IMC Montan AI какой-нибудь вопрос».
+  The plugin header title is shifted right so it starts on the same left edge
+  as the project-folder title and the console text below it.
+  That second title shows the Nextcloud project folder of the current session.
+  A finished thought is a «Мысль» row. It stays collapsed until opened. The
+  OpenCode chevron stays hidden until hover, turns down as the row opens, and
+  the reasoning time appears beside the label. The thought text is gray and
+  hangs from a vertical line.
+  A request to change the open document is carried out from an `office-js`
+  block: paragraphs, tables, pictures, and charts go through the editor API
+  under review as IMC Montan AI.
+  The plugin ribbon name is IMC AI, the panel header is IMC Montan AI, and
+  the ribbon icon is a thin outline robot in the same line weight as the other
+  OnlyOffice plugin icons.
+  The plugin loads with the document, so the left-rail icon is already there.
+  The panel stays closed until that icon is clicked and does not open on load.
 
 The live snapshot is stored at
 `/opt/opencode/users/u-<user_id>/live-context/<file_key>.md` and is
@@ -39,7 +94,7 @@ Nextcloud MCP. `/opt/dsh` mounts are not changed.
 
 After merge to `main`, Deploy runs migrations, copies OpenCode host
 files, and runs `deploy/onlyoffice/install-plugins.sh`. That script
-installs the new Project panel GUID and removes the previous one.
+installs the IMC AI panel GUID and removes the previous one.
 Deploy does not reload nginx and does not change `/opt/dsh`.
 
 ## Local stand
@@ -51,12 +106,24 @@ DSH mounts. `settings.local` points Django at repo-local helpers.
 1. Keep local Nextcloud and OnlyOffice up: `./scripts/dev_nextcloud_up.sh`
    and `./scripts/dev_onlyoffice_up.sh`.
 2. Prepare the personal-console stand: `./scripts/dev_opencode_up.sh`.
+   Put a separate local relay bearer in gitignored `.env.dev` as
+   `OPENROUTER_API_KEY`. The stand then publishes the live OpenRouter
+   chat catalog through `https://llm-relay-dev.imcmontanai.ru/api/v1`
+   onto `corporate-gateway`. Production keeps
+   `https://llm-relay.imcmontanai.ru/api/v1`.
 3. Start Django with `./scripts/dev_up.sh` so it reads `.env.dev` and
-   listens on `0.0.0.0:8000`.
-4. Start MCP: `./scripts/dev_nextcloud_mcp_up.sh`. The local script enables
+   listens on `0.0.0.0:8000`. Open the app at `http://127.0.0.1:8000`,
+   the same host used by the OnlyOffice IMC AI panel.
+4. Configure Cloud SSO: `./scripts/dev_nextcloud_sso_up.sh`. The Cloud menu
+   then opens the personal Nextcloud space through Django OIDC, the same
+   way production uses `/apps/user_oidc/login/<providerId>`. Restart
+   `./scripts/dev_up.sh` after the first SSO setup so Django loads the
+   local OIDC key. Local Nextcloud stays on HTTP, so the script allows
+   insecure OIDC only on this stand.
+5. Start MCP: `./scripts/dev_nextcloud_mcp_up.sh`. The local script enables
    Nextcloud `oidc` and `user_oidc`, then writes a local OIDC client into
    the gitignored `nextcloud-mcp.env`.
-5. Open a project document from local Nextcloud. The Project panel talks
+6. Open a project document from local Nextcloud. The IMC AI panel talks
    to `http://127.0.0.1:8000`. The personal console UI is
    `http://127.0.0.1:8010`.
 

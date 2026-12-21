@@ -291,6 +291,20 @@ class PersonalAiConsoleImageRefreshTests(TestCase):
         sync_mounts.assert_called_once()
         ensure_container.assert_not_called()
 
+    @patch("core.ai_console.service.touch_console")
+    @patch("core.ai_console.service.sync_mounts")
+    @patch("core.ai_console.service.ensure_container")
+    @patch("core.ai_console.service.container_is_ready", return_value=True)
+    @patch("core.ai_console.service.console_mounts_are_current", return_value=True)
+    def test_wake_skips_mount_sync_when_console_and_projects_are_current(
+        self, _current, _ready, ensure_container, sync_mounts, _touch
+    ):
+        user = _staff("console-skip-sync@example.com")
+        _console(user, 10, "password-skip")
+        ensure_console_running(user)
+        sync_mounts.assert_not_called()
+        ensure_container.assert_not_called()
+
 
 class AiConsoleNextPathTests(SimpleTestCase):
     def test_rejects_protocol_relative_and_absolute_urls(self):

@@ -85,6 +85,41 @@ install_plugin "$AI_FOLDER" "$ROOT/onlyoffice/ai-panel"
 install_plugin "$STYLES_GUID" "$ROOT/onlyoffice/styles-panel"
 echo "Plugins are served"
 
+# Load the panel plugin with every document so its icon is on the left rail.
+# The editor patch below leaves that panel closed until the icon is clicked.
+ai_autostart="$(docker exec -i "$CONTAINER" python3 - "$AI_GUID" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+guid = sys.argv[1]
+path = Path("/etc/onlyoffice/documentserver/local.json")
+data = json.loads(path.read_text())
+plugins = data.setdefault("services", {}).setdefault("CoAuthoring", {}).setdefault("plugins", {})
+current = list(plugins.get("autostart") or [])
+if guid in current:
+    print("present")
+    raise SystemExit(0)
+current.append(guid)
+plugins["autostart"] = current
+plugins.setdefault("uri", "/sdkjs-plugins")
+path.write_text(json.dumps(data, indent=2) + "\n")
+print("added")
+PY
+)"
+echo "IMC AI autostart: ${ai_autostart}"
+if [[ "$ai_autostart" == "added" ]]; then
+  docker exec "$CONTAINER" supervisorctl restart ds:docservice
+fi
+
+# Autostart inserts the left icon. Skip the editor's automatic panel open so
+# the icon does not flash open and closed while the document loads.
+panel_state="$(docker exec -i "$CONTAINER" python3 - < "$ROOT/deploy/onlyoffice/keep_panel_closed.py")"
+echo "IMC AI panel stays closed: ${panel_state}"
+if [[ "$panel_state" == "reload" ]]; then
+  docker exec "$CONTAINER" nginx -s reload
+fi
+
 if ! docker ps --format '{{.Names}}' | grep -qx "$NEXTCLOUD_CONTAINER"; then
   echo "Nextcloud container is not running, so the connector was not configured."
   echo "Document Server: http://127.0.0.1:8092"

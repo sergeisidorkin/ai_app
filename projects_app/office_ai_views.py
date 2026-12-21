@@ -19,6 +19,10 @@ from projects_app.office_ai import (
     read_document_token,
     read_user_token,
     resolve_office_document,
+    office_console_open_url,
+    prepare_office_console,
+    office_model_catalog,
+    office_select_model,
     start_turn,
     stream_turn,
     turn_for_token,
@@ -189,10 +193,27 @@ def office_ai_stream(request, turn_id):
         refresh_onlyoffice_open(user, workspace, file_key)
     except OfficeAiError as exc:
         return _json_error(exc)
-    response = StreamingHttpResponse(stream_turn(turn), content_type="text/event-stream")
+    response = StreamingHttpResponse(
+        stream_turn(turn),
+        content_type="text/event-stream; charset=utf-8",
+    )
     response["Cache-Control"] = "no-cache, no-transform"
     response["X-Accel-Buffering"] = "no"
     return response
+
+
+@csrf_exempt
+@require_POST
+def office_ai_ready(request):
+    if not office_ai_enabled():
+        return _disabled()
+    try:
+        user, workspace, file_key = _read_document(_bearer(request))
+        refresh_onlyoffice_open(user, workspace, file_key)
+        prepared = prepare_office_console(user, workspace, file_key)
+    except OfficeAiError as exc:
+        return _json_error(exc)
+    return JsonResponse({"ok": True, **prepared})
 
 
 @csrf_exempt
@@ -206,6 +227,42 @@ def office_ai_heartbeat(request):
     except OfficeAiError as exc:
         return _json_error(exc)
     return JsonResponse({"ok": True})
+
+
+@csrf_exempt
+@require_POST
+def office_ai_models(request):
+    if not office_ai_enabled():
+        return _disabled()
+    try:
+        user, workspace, file_key = _read_document(_bearer(request))
+        refresh_onlyoffice_open(user, workspace, file_key)
+        catalog = office_model_catalog(user, workspace, file_key)
+    except OfficeAiError as exc:
+        return _json_error(exc)
+    return JsonResponse({"ok": True, **catalog})
+
+
+@csrf_exempt
+@require_POST
+def office_ai_model_select(request):
+    if not office_ai_enabled():
+        return _disabled()
+    try:
+        user, workspace, file_key = _read_document(_bearer(request))
+        payload = _body(request)
+        refresh_onlyoffice_open(user, workspace, file_key)
+        selected = office_select_model(
+            user,
+            workspace,
+            file_key,
+            str(payload.get("id") or ""),
+            str(payload.get("providerID") or ""),
+            str(payload.get("variant") or ""),
+        )
+    except OfficeAiError as exc:
+        return _json_error(exc)
+    return JsonResponse({"ok": True, **selected})
 
 
 @csrf_exempt
@@ -233,12 +290,13 @@ def office_ai_panel_ui(request):
         request,
         "projects_app/office_ai_panel.html",
         {
-            "console_url": str(getattr(settings, "AI_CONSOLE_PUBLIC_URL", "") or "").rstrip("/"),
+            "console_url": office_console_open_url(),
             "plugin_origins": origins,
+            "user_token": issue_user_token(request.user),
         },
     )
-    # Nextcloud embeds the editor, so frame-ancestors must include the cloud
-    # origin. Keep it out of OFFICE_DSH_PLUGIN_ORIGINS: that list also gates
+    # Nextcloud embeds the editor, so every ancestor must be listed. Keep the
+    # cloud host out of OFFICE_DSH_PLUGIN_ORIGINS: that list also gates
     # postMessage and bootstrap, and the iframe parent is the office origin.
     frame_ancestors = ["'self'", *origins]
     cloud_origin = "https://cloud.imcmontanai.ru"
@@ -246,4 +304,5 @@ def office_ai_panel_ui(request):
         frame_ancestors.append(cloud_origin)
     ancestors = " ".join(frame_ancestors)
     response["Content-Security-Policy"] = f"frame-ancestors {ancestors}"
+    response["Cache-Control"] = "no-store"
     return response
