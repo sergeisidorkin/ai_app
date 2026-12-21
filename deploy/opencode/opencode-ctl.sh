@@ -18,6 +18,12 @@ FILES_PY="$SCRIPT_DIR/write-user-files.py"
 DRAFT_PY="$SCRIPT_DIR/read-draft.py"
 LIVE_PY="$SCRIPT_DIR/write-live-context.py"
 MOUNT_SCRIPT="${OPENCODE_MOUNT_SCRIPT:-$ROOT_DIR/mount-project-ro.sh}"
+# Production always runs the console as 1000:1000. Local non-root mode
+# matches the developer UID so 0700/0600 bind mounts stay readable.
+CONTAINER_USER="1000:1000"
+if [[ "$LOCAL_MODE" == "1" && "$(id -u)" -ne 0 ]]; then
+  CONTAINER_USER="$(id -u):$(id -g)"
+fi
 
 # Local stand-in only. Production keeps /opt/opencode, root, and the publish firewall.
 if [[ "$LOCAL_MODE" == "1" && "$ROOT_DIR" == "/opt/opencode" ]]; then
@@ -308,7 +314,7 @@ PY
     --security-opt no-new-privileges:true \
     --read-only \
     --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m \
-    --user 1000:1000 \
+    --user "$CONTAINER_USER" \
     -p "127.0.0.1:${port}:${CONTAINER_PORT}" \
     --env-file "$dest/runtime.env" \
     -e HOME=/home/opencode \

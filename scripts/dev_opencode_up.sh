@@ -20,23 +20,53 @@ load_env_file() {
 load_env_file "$ROOT/.env"
 load_env_file "$ROOT/.env.dev"
 
-append_env_if_missing() {
+upsert_env_value() {
   local file="$1"
   local key="$2"
   local value="$3"
   [[ -f "$file" ]] || return 0
-  if grep -q "^${key}=" "$file"; then
-    return 0
-  fi
-  printf '\n%s=%s\n' "$key" "$value" >> "$file"
+  UPSERT_ENV_VALUE="$value" python3 - "$file" "$key" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+key = sys.argv[2]
+value = os.environ.get("UPSERT_ENV_VALUE", "")
+text = path.read_text(encoding="utf-8")
+lines = text.splitlines(keepends=True)
+found = False
+changed = False
+out = []
+for line in lines:
+    raw = line.rstrip("\r\n")
+    ending = line[len(raw):]
+    if raw.startswith(f"{key}="):
+        found = True
+        current = raw.split("=", 1)[1].strip().strip('"').strip("'")
+        if current:
+            out.append(line)
+        else:
+            out.append(f"{key}={value}{ending}")
+            changed = True
+    else:
+        out.append(line)
+if not found:
+    if text and not text.endswith(("\n", "\r\n")):
+        out.append("\n")
+    out.append(f"{key}={value}\n")
+    changed = True
+if changed:
+    path.write_text("".join(out), encoding="utf-8")
+PY
 }
 
 if [[ -z "${LITELLM_MASTER_KEY:-}" ]] && docker inspect "$LITELLM_CONTAINER" >/dev/null 2>&1; then
   LITELLM_MASTER_KEY="$(docker exec "$LITELLM_CONTAINER" printenv LITELLM_MASTER_KEY || true)"
 fi
 if [[ -n "${LITELLM_MASTER_KEY:-}" ]]; then
-  append_env_if_missing "$ROOT/.env" "LITELLM_MASTER_KEY" "$LITELLM_MASTER_KEY"
-  append_env_if_missing "$ROOT/.env.dev" "LITELLM_MASTER_KEY" "$LITELLM_MASTER_KEY"
+  upsert_env_value "$ROOT/.env" "LITELLM_MASTER_KEY" "$LITELLM_MASTER_KEY"
+  upsert_env_value "$ROOT/.env.dev" "LITELLM_MASTER_KEY" "$LITELLM_MASTER_KEY"
 fi
 
 if [[ -z "${MCP_GUARD_INTERNAL_TOKEN:-}" ]]; then
@@ -46,8 +76,8 @@ print(secrets.token_urlsafe(32))
 PY
 )"
 fi
-append_env_if_missing "$ROOT/.env" "MCP_GUARD_INTERNAL_TOKEN" "$MCP_GUARD_INTERNAL_TOKEN"
-append_env_if_missing "$ROOT/.env.dev" "MCP_GUARD_INTERNAL_TOKEN" "$MCP_GUARD_INTERNAL_TOKEN"
+upsert_env_value "$ROOT/.env" "MCP_GUARD_INTERNAL_TOKEN" "$MCP_GUARD_INTERNAL_TOKEN"
+upsert_env_value "$ROOT/.env.dev" "MCP_GUARD_INTERNAL_TOKEN" "$MCP_GUARD_INTERNAL_TOKEN"
 
 mkdir -p "$DATA/users" "$DATA/project-mounts-ro" "$DATA/skills"
 cp "$SRC/AGENTS.md" "$DATA/AGENTS.md"

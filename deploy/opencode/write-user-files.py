@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Update one OpenCode user directory without following symlinks.
 
-The personal container runs as UID 1000 and can replace files in its
-writable bind mounts with symlinks. This helper is invoked by
-opencode-ctl.sh as root. Creates, writes, permission changes, and
-ownership changes stay on the directory entry itself.
+The personal container runs as UID 1000 in production and can replace
+files in its writable bind mounts with symlinks. This helper is invoked
+by opencode-ctl.sh as root. Local non-root mode owns the files as the
+developer UID so they match the container user. Creates, writes,
+permission changes, and ownership changes stay on the directory entry
+itself.
 """
 
 from __future__ import annotations
@@ -18,8 +20,10 @@ import time
 from pathlib import Path
 
 
-UID = 1000
-GID = 1000
+def runtime_ids() -> tuple[int, int]:
+    if os.environ.get("OPENCODE_LOCAL") == "1" and os.geteuid() != 0:
+        return os.getuid(), os.getgid()
+    return 1000, 1000
 
 
 def fail(message: str) -> None:
@@ -91,9 +95,12 @@ def read_regular_file(path: Path) -> str:
 
 
 def chown_entry(path: Path) -> None:
+    uid, gid = runtime_ids()
     try:
-        os.chown(path, UID, GID, follow_symlinks=False)
+        os.chown(path, uid, gid, follow_symlinks=False)
     except PermissionError:
+        if os.environ.get("OPENCODE_LOCAL") == "1" and os.geteuid() != 0:
+            fail(f"cannot own {path} as {uid}:{gid}")
         pass
 
 

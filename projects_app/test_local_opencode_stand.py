@@ -1,3 +1,4 @@
+import json
 import os
 import socket
 import subprocess
@@ -37,6 +38,8 @@ class LocalOpenCodeStandTests(SimpleTestCase):
         self.assertIn("opencode-publish outbound firewall is missing", ctl)
         self.assertIn('ROOT_DIR="${OPENCODE_ROOT:-/opt/opencode}"', ctl)
         self.assertIn("OPENCODE_LOCAL cannot be used with /opt/opencode", ctl)
+        self.assertIn('CONTAINER_USER="1000:1000"', ctl)
+        self.assertIn('--user "$CONTAINER_USER"', ctl)
         self.assertIn('${mounts[@]+"${mounts[@]}"}', ctl)
         self.assertIn("mount-project-ro.sh must run as root", mount)
         self.assertIn("mount.davfs", mount)
@@ -52,6 +55,14 @@ class LocalOpenCodeStandTests(SimpleTestCase):
         )
         self.assertIn("OPENCODE_LOCAL=1", local_ctl)
         self.assertIn("mount-project-local-ro.sh", local_ctl)
+        ctl = (ROOT / "deploy" / "opencode" / "opencode-ctl.sh").read_text(encoding="utf-8")
+        self.assertIn('CONTAINER_USER="$(id -u):$(id -g)"', ctl)
+        files_py = (ROOT / "deploy" / "opencode" / "write-user-files.py").read_text(encoding="utf-8")
+        live_py = (ROOT / "deploy" / "opencode" / "write-live-context.py").read_text(encoding="utf-8")
+        self.assertIn("return 1000, 1000", files_py)
+        self.assertIn("return 1000, 1000", live_py)
+        self.assertIn('os.environ.get("OPENCODE_LOCAL") == "1"', files_py)
+        self.assertIn('os.environ.get("OPENCODE_LOCAL") == "1"', live_py)
         self.assertIn("projects_app.local_opencode_mount", local_mount)
         self.assertIn("host.docker.internal:8000", local_compose)
         self.assertNotIn("unix:///run/ai_app/ai_app.sock", local_compose)
@@ -75,6 +86,102 @@ class LocalOpenCodeStandTests(SimpleTestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("OPENCODE_LOCAL cannot be used with /opt/opencode", result.stderr)
+
+    def test_local_user_files_match_developer_uid(self):
+        helper = ROOT / "deploy" / "opencode" / "write-user-files.py"
+        template = ROOT / "deploy" / "opencode" / "opencode.json.template"
+        with tempfile.TemporaryDirectory() as raw:
+            dest = Path(raw) / "users" / "u-7"
+            payload = json.dumps(
+                {
+                    "opencode_password": "container-secret",
+                    "litellm_virtual_key": "sk-virtual-test",
+                    "projects": [],
+                }
+            )
+            env = {**os.environ, "OPENCODE_LOCAL": "1"}
+            result = subprocess.run(
+                [sys.executable, str(helper), "write", str(dest), "3", str(template)],
+                input=payload,
+                check=False,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(dest.stat().st_uid, os.getuid())
+            self.assertEqual((dest / "config").stat().st_uid, os.getuid())
+            config = dest / "config" / "opencode.json"
+            runtime = dest / "runtime.env"
+            self.assertEqual(config.stat().st_uid, os.getuid())
+            self.assertEqual(runtime.stat().st_uid, os.getuid())
+            self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(dest.stat().st_mode & 0o777, 0o700)
+            self.assertNotIn("container-secret", result.stdout)
+            self.assertNotIn("sk-virtual-test", result.stdout)
+
+    def test_local_live_context_matches_developer_uid(self):
+        helper = ROOT / "deploy" / "opencode" / "write-live-context.py"
+        with tempfile.TemporaryDirectory() as raw:
+            live = Path(raw) / "live-context"
+            live.mkdir()
+            env = {**os.environ, "OPENCODE_LOCAL": "1"}
+            result = subprocess.run(
+                [sys.executable, str(helper), str(live), "a" * 64],
+                input=b"snapshot",
+                check=False,
+                capture_output=True,
+                env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            written = live / (("a" * 64) + ".md")
+            self.assertEqual(written.stat().st_uid, os.getuid())
+            self.assertEqual(written.read_bytes(), b"snapshot")
+
+    def test_dev_opencode_up_fills_empty_env_entries(self):
+        script = (ROOT / "scripts" / "dev_opencode_up.sh").read_text(encoding="utf-8")
+        start = script.index("upsert_env_value()")
+        end = script.index("\nif [[ -z \"${LITELLM_MASTER_KEY:-}\" ]]", start)
+        helper = script[start:end]
+        with tempfile.TemporaryDirectory() as raw:
+            env_file = Path(raw) / ".env.dev"
+            env_file.write_text(
+                "KEEP_ME=1\nMCP_GUARD_INTERNAL_TOKEN=\nLITELLM_MASTER_KEY=\n",
+                encoding="utf-8",
+            )
+            filled = Path(raw) / ".env.filled"
+            filled.write_text(
+                "MCP_GUARD_INTERNAL_TOKEN=already-set\nLITELLM_MASTER_KEY=keep-master\n",
+                encoding="utf-8",
+            )
+            missing = Path(raw) / ".env.missing"
+            missing.write_text("KEEP_ME=1\n", encoding="utf-8")
+            command = helper + """
+upsert_env_value "$1" MCP_GUARD_INTERNAL_TOKEN generated-token
+upsert_env_value "$1" LITELLM_MASTER_KEY generated-master
+upsert_env_value "$2" MCP_GUARD_INTERNAL_TOKEN generated-token
+upsert_env_value "$2" LITELLM_MASTER_KEY generated-master
+upsert_env_value "$3" MCP_GUARD_INTERNAL_TOKEN generated-token
+upsert_env_value "$3" LITELLM_MASTER_KEY generated-master
+"""
+            result = subprocess.run(
+                ["bash", "-c", command, "upsert-test", str(env_file), str(filled), str(missing)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            empty_text = env_file.read_text(encoding="utf-8")
+            self.assertIn("MCP_GUARD_INTERNAL_TOKEN=generated-token\n", empty_text)
+            self.assertIn("LITELLM_MASTER_KEY=generated-master\n", empty_text)
+            self.assertIn("KEEP_ME=1\n", empty_text)
+            filled_text = filled.read_text(encoding="utf-8")
+            self.assertIn("MCP_GUARD_INTERNAL_TOKEN=already-set\n", filled_text)
+            self.assertIn("LITELLM_MASTER_KEY=keep-master\n", filled_text)
+            self.assertNotIn("generated-token", filled_text)
+            missing_text = missing.read_text(encoding="utf-8")
+            self.assertIn("MCP_GUARD_INTERNAL_TOKEN=generated-token\n", missing_text)
+            self.assertIn("LITELLM_MASTER_KEY=generated-master\n", missing_text)
 
     def test_local_mount_copies_project_files_read_only(self):
         with tempfile.TemporaryDirectory() as raw:

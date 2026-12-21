@@ -16,8 +16,12 @@ import tempfile
 
 FILE_KEY = re.compile(r"^[0-9a-f]{64}$")
 MAX_BYTES = 2 * 1024 * 1024
-UID = 1000
-GID = 1000
+
+
+def runtime_ids() -> tuple[int, int]:
+    if os.environ.get("OPENCODE_LOCAL") == "1" and os.geteuid() != 0:
+        return os.getuid(), os.getgid()
+    return 1000, 1000
 
 
 def fail(message: str) -> None:
@@ -47,10 +51,12 @@ def write_snapshot(root: str, file_key: str, data: bytes) -> None:
         finally:
             os.close(fd)
         os.chmod(tmp_name, 0o640, follow_symlinks=False)
+        uid, gid = runtime_ids()
         try:
-            os.chown(tmp_name, UID, GID, follow_symlinks=False)
+            os.chown(tmp_name, uid, gid, follow_symlinks=False)
         except PermissionError:
-            pass
+            if os.environ.get("OPENCODE_LOCAL") == "1" and os.geteuid() != 0:
+                fail(f"cannot own snapshot as {uid}:{gid}")
         os.replace(tmp_name, os.path.join(root, name))
         tmp_name = ""
         written = os.lstat(os.path.join(root, name))
