@@ -9,7 +9,9 @@ that workspace's mount.
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
 import re
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -278,11 +280,23 @@ def _longest_ready_match(document_urls):
     rows = list(ProjectWorkspace.objects.filter(dsh_ready=True).select_related("project", "created_by"))
     rows.sort(key=lambda row: len((row.disk_path or "").rstrip("/")), reverse=True)
     texts = list(_url_texts(document_urls))
+    extra_ids = []
+    for payload in _onlyoffice_doc_payloads(document_urls):
+        file_id = str(payload.get("fileId") or "").strip()
+        if file_id.isdigit():
+            extra_ids.append(file_id)
+        file_path = str(payload.get("filePath") or "").strip()
+        if file_path:
+            texts.append(file_path)
     match = _match_disk_paths(rows, texts)
     if match is not None:
         return match
     resolved = []
-    for file_id in _file_ids_from_texts(texts):
+    seen_ids = set()
+    for file_id in extra_ids + _file_ids_from_texts(texts):
+        if file_id in seen_ids:
+            continue
+        seen_ids.add(file_id)
         path = _storage_path_for_file_id(file_id)
         if path:
             resolved.append(path)
@@ -302,6 +316,37 @@ def _match_disk_paths(rows, texts):
         file_key = hashlib.sha256(relative.encode()).hexdigest()
         return workspace, file_key, relative
     return None
+
+
+def _onlyoffice_doc_payloads(document_urls):
+    payloads = []
+    for raw in document_urls:
+        parsed = urlsplit(str(raw or ""))
+        path = unquote(parsed.path or "").lower()
+        if not (
+            path.endswith("/apps/onlyoffice/track")
+            or path.endswith("/apps/onlyoffice/download")
+            or path.endswith("/apps/onlyoffice/callback/track")
+            or path.endswith("/apps/onlyoffice/callback/download")
+        ):
+            continue
+        for doc in parse_qs(parsed.query).get("doc") or []:
+            payload = _jwt_payload(doc)
+            if payload is not None:
+                payloads.append(payload)
+    return payloads
+
+
+def _jwt_payload(token):
+    parts = str(token or "").split(".")
+    if len(parts) != 3 or not parts[1]:
+        return None
+    padded = parts[1] + ("=" * (-len(parts[1]) % 4))
+    try:
+        data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+    except (ValueError, json.JSONDecodeError, UnicodeError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _file_ids_from_texts(texts):

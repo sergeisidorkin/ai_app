@@ -1,3 +1,4 @@
+import base64
 import json
 import tempfile
 from pathlib import Path
@@ -82,6 +83,14 @@ class FakeSession:
 def _script(path: Path, body: str):
     path.write_text(body)
     path.chmod(0o755)
+
+
+def _unsigned_jwt(payload):
+    def encode(data):
+        raw = json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    return encode({"alg": "HS256", "typ": "JWT"}) + "." + encode(payload) + ".sig"
 
 
 class DshSessionContractTests(TestCase):
@@ -246,6 +255,39 @@ class OfficeDshBridgeTests(TestCase):
             resolve_document(self.staff, ["/f/76394"])
         self.assertEqual(caught.exception.status, 404)
         self.assertNotIn("корня DSH", caught.exception.message)
+
+    def test_live_plugin_payload_without_file_id_is_not_a_match(self):
+        editor = (
+            "https://office.imcmontanai.ru/10.0.0-30a598dbca82d5dbdb7f24f58718adb3/"
+            "web-apps/apps/documenteditor/main/index.html"
+            "?_dc=1&lang=ru&customer=ONLYOFFICE&type=desktop"
+            "&frameEditorId=iframeEditor&parentOrigin=https://cloud.imcmontanai.ru&fileType=docx"
+        )
+        track = "https://cloud.example/apps/onlyoffice/track?doc=encrypted-hash"
+        with self.assertRaises(OfficeDshError) as caught:
+            resolve_document(self.staff, [track, editor])
+        self.assertEqual(caught.exception.status, 404)
+        self.assertNotIn("корня DSH", caught.exception.message)
+
+    @patch(
+        "projects_app.office_dsh._storage_path_for_file_id",
+        return_value="/Projects/Alpha/09 Итоговый отчет/Новый документ.docx",
+    )
+    def test_plugin_payload_with_file_id_matches_the_ready_workspace(self, lookup):
+        editor = (
+            "https://office.imcmontanai.ru/10.0.0-30a598dbca82d5dbdb7f24f58718adb3/"
+            "web-apps/apps/documenteditor/main/index.html"
+            "?parentOrigin=https://cloud.imcmontanai.ru&fileType=docx"
+        )
+        token = _unsigned_jwt({"fileId": 76394, "filePath": "/Alpha/09 Итоговый отчет/Новый документ.docx", "action": "track"})
+        track = "https://cloud.example/apps/onlyoffice/track?doc=" + token
+        resolved = resolve_document(self.staff, [track, editor, "/f/76394"])
+        lookup.assert_called_with("76394")
+        self.assertEqual(resolved["project_id"], self.project.pk)
+        self.assertEqual(len(resolved["file_key"]), 64)
+        from_token = resolve_document(self.staff, [track, editor])
+        self.assertEqual(from_token["project_id"], self.project.pk)
+        self.assertEqual(from_token["file_key"], resolved["file_key"])
 
     def test_login_keeps_plugin_origin_and_opener(self):
         origin = "http://127.0.0.1:8092"
