@@ -74,7 +74,12 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn(':/projects/${bind_name}:ro"', ctl)
         self.assertNotIn("mount-project-webdav.sh", ctl)
         self.assertNotIn(",ro,uid=1000", dsh)
-        self.assertIn("dir_mode=750,file_mode=640", dsh)
+        self.assertNotIn("uid=1000,gid=1000", dsh)
+        self.assertIn("uid=${DSH_UID},gid=${DSH_GID},dir_mode=750,file_mode=640", dsh)
+        self.assertIn("DSH_UID is missing or invalid", dsh)
+        self.assertIn("DSH_GID is missing or invalid", dsh)
+        self.assertIn("systemd-run --scope", dsh)
+        self.assertIn("--slice=system.slice", dsh)
 
 
 @override_settings(OFFICE_DSH_PLUGIN_ORIGINS=["https://office.imcmontanai.ru"])
