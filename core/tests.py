@@ -1091,7 +1091,10 @@ class DshBrandingTests(SimpleTestCase):
         script = self.repo_root / "deploy" / "dsh" / "mount-project-webdav.sh"
         source = script.read_text(encoding="utf-8")
         self.assertIn('username=$user_name', source)
-        self.assertIn("printf '%s\\n' \"$password\" | LC_ALL=C.UTF-8 mount -t davfs", source)
+        self.assertIn("printf '%s\\n' \"$password\" | systemd-run --scope --quiet --collect", source)
+        self.assertIn('--unit="dsh-davfs-${token}"', source)
+        self.assertIn("--slice=system.slice", source)
+        self.assertIn("env LC_ALL=C.UTF-8 mount -t davfs", source)
         self.assertNotIn("secrets=$", source)
         self.assertNotIn("secret_file", source)
         self.assertNotIn("urllib.parse.quote", source)

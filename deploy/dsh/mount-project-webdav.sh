@@ -11,6 +11,11 @@
 # app password on stdin with -o username=. The WebDAV username is visible to
 # ps for the mount; the token is not.
 #
+# Django starts this script from ai_app.service. That unit uses
+# KillMode=control-group, so a leftover mount.davfs in the service cgroup is
+# SIGKILLed on restart and the FUSE mount stays disconnected. Start davfs in
+# a transient system.slice scope so the daemon leaves the ai_app cgroup.
+#
 # Usage: mount-project-webdav.sh mount <32-hex-token> <disk-path> [env-file]
 #        mount-project-webdav.sh print-url <32-hex-token> <disk-path> [env-file]
 set -euo pipefail
@@ -86,6 +91,7 @@ if mountpoint -q "$dest"; then
 fi
 
 command -v mount.davfs >/dev/null || fail "mount.davfs is not installed"
+command -v systemd-run >/dev/null || fail "systemd-run is not installed"
 
 conf_file="$(mktemp)"
 chmod 600 "$conf_file"
@@ -95,7 +101,14 @@ ask_auth 0
 use_locks 0
 EOF
 
-printf '%s\n' "$password" | LC_ALL=C.UTF-8 mount -t davfs "$webdav_url" "$dest" -o "conf=$conf_file,username=$user_name,uid=1000,gid=1000,dir_mode=750,file_mode=640"
+# --scope keeps stdin, so the app password still reaches mount.davfs.
+# The daemon stays in this scope after mount returns.
+printf '%s\n' "$password" | systemd-run --scope --quiet --collect \
+  --unit="dsh-davfs-${token}" \
+  --slice=system.slice \
+  --description="DSH WebDAV mount ${token}" \
+  -- env LC_ALL=C.UTF-8 mount -t davfs "$webdav_url" "$dest" \
+  -o "conf=$conf_file,username=$user_name,uid=1000,gid=1000,dir_mode=750,file_mode=640"
 mount --make-rprivate "$dest" 2>/dev/null || true
 chmod 750 "$dest" 2>/dev/null || true
 printf 'CONTAINER_CWD=%s/%s\n' "$container_root" "$token"

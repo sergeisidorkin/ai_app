@@ -75,6 +75,8 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertNotIn("mount-project-webdav.sh", ctl)
         self.assertNotIn(",ro,uid=1000", dsh)
         self.assertIn("dir_mode=750,file_mode=640", dsh)
+        self.assertIn("systemd-run --scope", dsh)
+        self.assertIn("--slice=system.slice", dsh)
 
 
 @override_settings(OFFICE_DSH_PLUGIN_ORIGINS=["https://office.imcmontanai.ru"])
