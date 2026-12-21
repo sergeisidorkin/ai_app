@@ -32,6 +32,7 @@ FILES=(
   nginx-mcp.example.conf
   guard/Dockerfile
   guard/app.py
+  guard/office_edit.py
 )
 
 desired="$(
@@ -61,6 +62,7 @@ done
 chmod 0755 "$NEXTCLOUD_MCP_ROOT/sync-nextcloud-mcp.sh" \
   "$NEXTCLOUD_MCP_ROOT/healthcheck.sh" 2>/dev/null || true
 chmod 0644 "$NEXTCLOUD_MCP_ROOT/guard/app.py" \
+  "$NEXTCLOUD_MCP_ROOT/guard/office_edit.py" \
   "$NEXTCLOUD_MCP_ROOT/guard/Dockerfile" 2>/dev/null || true
 
 # Never copy or replace the live secrets file.
@@ -69,6 +71,9 @@ if [[ -f "$NEXTCLOUD_MCP_ROOT/nextcloud-mcp.env" ]]; then
 fi
 
 mkdir -p "$NEXTCLOUD_MCP_ROOT/data"
+# Upstream image runs as uid 1000 and must write tokens.db.
+chown 1000:0 "$NEXTCLOUD_MCP_ROOT/data" 2>/dev/null || true
+chmod 0770 "$NEXTCLOUD_MCP_ROOT/data" 2>/dev/null || true
 
 stamp_file="$NEXTCLOUD_MCP_ROOT/.ai-app-nextcloud-mcp.sha256"
 previous=""

@@ -1,0 +1,11 @@
+# Local stand-in for the production MCP stack.
+# Guard talks to Django runserver on the host instead of the gunicorn unix socket.
+# Production keeps deploy/nextcloud-mcp/docker-compose.yml.
+
+services:
+  nextcloud-mcp-guard:
+    environment:
+      DJANGO_INTERNAL_URL: http://host.docker.internal:8000
+      DJANGO_INTERNAL_HOST: localhost
+    volumes:
+      - ${ROOT:-.}/empty-django-sock:/run/ai_app:ro

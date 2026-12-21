@@ -7,7 +7,10 @@ OPENAI_FILTER_MODELS = False
 OPENAI_ALLOWED_PREFIXES = ("gpt-4", "gpt-4o", "o4")
 
 AI_CONSOLE_CTL_SUDO = False
-AI_CONSOLE_CTL_SCRIPT = str(BASE_DIR / "deploy" / "opencode" / "opencode-ctl.sh")
+AI_CONSOLE_CTL_SCRIPT = str(BASE_DIR / "deploy" / "opencode" / "opencode-ctl-local.sh")
+AI_CONSOLE_CTL_TIMEOUT = 180.0
+_LOCAL_OPENCODE_ROOT = BASE_DIR / "deploy" / "opencode" / "data"
+OFFICE_AI_USERS_ROOT = str(_LOCAL_OPENCODE_ROOT / "users")
 CONSOLE_MODELS_CTL_SUDO = False
 CONSOLE_MODELS_CTL_SCRIPT = str(BASE_DIR / "deploy" / "litellm" / "console-models-ctl.sh")
 CONSOLE_MODELS_INVENTORY = str(BASE_DIR / "deploy" / "litellm" / "model-inventory.json")
@@ -15,8 +18,16 @@ AI_CONSOLE_ALLOW_DERIVED_FERNET = True
 AI_CONSOLE_COOKIE_SECURE = False
 AI_CONSOLE_COOKIE_DOMAIN = ""
 AI_CONSOLE_AUTO_PROVISION_STAFF = True
-if not (AI_CONSOLE_PUBLIC_URL or "").strip() or AI_CONSOLE_PUBLIC_URL == "https://ai.imcmontanai.ru":
-    AI_CONSOLE_PUBLIC_URL = "http://127.0.0.1:8000"
+# Local LiteLLM on this machine may run without a virtual-key database.
+# Production keeps AI_CONSOLE_ALLOW_MASTER_KEY_FALLBACK off.
+AI_CONSOLE_ALLOW_MASTER_KEY_FALLBACK = True
+if not (AI_CONSOLE_PUBLIC_URL or "").strip() or AI_CONSOLE_PUBLIC_URL in {
+    "https://ai.imcmontanai.ru",
+    "http://127.0.0.1:8000",
+}:
+    AI_CONSOLE_PUBLIC_URL = "http://127.0.0.1:8010"
+if "host.docker.internal" not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS = [*ALLOWED_HOSTS, "host.docker.internal"]
 if not (AI_CONSOLE_APP_URL or "").strip() or AI_CONSOLE_APP_URL == "https://imcmontanai.ru":
     AI_CONSOLE_APP_URL = "http://127.0.0.1:8000"
 

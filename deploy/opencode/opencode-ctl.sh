@@ -12,10 +12,18 @@ PUBLISH_BRIDGE="${OPENCODE_PUBLISH_BRIDGE:-br-opencode-pub}"
 PORT_BASE="${OPENCODE_PORT_BASE:-4100}"
 CONTAINER_PORT=4096
 DRY_RUN="${OPENCODE_CTL_DRY_RUN:-0}"
+LOCAL_MODE="${OPENCODE_LOCAL:-0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FILES_PY="$SCRIPT_DIR/write-user-files.py"
 DRAFT_PY="$SCRIPT_DIR/read-draft.py"
 LIVE_PY="$SCRIPT_DIR/write-live-context.py"
+MOUNT_SCRIPT="${OPENCODE_MOUNT_SCRIPT:-$ROOT_DIR/mount-project-ro.sh}"
+
+# Local stand-in only. Production keeps /opt/opencode, root, and the publish firewall.
+if [[ "$LOCAL_MODE" == "1" && "$ROOT_DIR" == "/opt/opencode" ]]; then
+  printf '%s\n' "OPENCODE_LOCAL cannot be used with /opt/opencode" >&2
+  exit 1
+fi
 
 log() { printf '%s\n' "$*" >&2; }
 fail() { log "$*"; exit 1; }
@@ -37,7 +45,10 @@ EOF
 }
 
 require_root_unless_dry() {
-  if [[ "$DRY_RUN" != "1" && "$(id -u)" -ne 0 ]]; then
+  if [[ "$DRY_RUN" == "1" || "$LOCAL_MODE" == "1" ]]; then
+    return 0
+  fi
+  if [[ "$(id -u)" -ne 0 ]]; then
     fail "opencode-ctl.sh must run as root"
   fi
 }
@@ -155,9 +166,9 @@ ensure_mounts() {
   while IFS=$'\t' read -r project_id disk_path; do
     [[ -n "$project_id" ]] || continue
     if [[ "$DRY_RUN" == "1" ]]; then
-      OPENCODE_MOUNT_DRY_RUN=1 "$ROOT_DIR/mount-project-ro.sh" mount "$project_id" "$disk_path" >/dev/null
+      OPENCODE_MOUNT_DRY_RUN=1 "$MOUNT_SCRIPT" mount "$project_id" "$disk_path" >/dev/null
     else
-      "$ROOT_DIR/mount-project-ro.sh" mount "$project_id" "$disk_path" >/dev/null
+      "$MOUNT_SCRIPT" mount "$project_id" "$disk_path" >/dev/null
     fi
   done < <(python3 - "$descriptor" <<'PY'
 import json, sys
@@ -205,6 +216,9 @@ require_console_networks() {
     || fail "docker network $NETWORK_NAME must stay internal"
   [[ "$(network_is_internal "$PUBLISH_NETWORK")" == "false" ]] \
     || fail "docker network $PUBLISH_NETWORK must not be internal"
+  if [[ "$LOCAL_MODE" == "1" ]]; then
+    return 0
+  fi
   local publish_bridge
   publish_bridge="$(docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' "$PUBLISH_NETWORK")"
   [[ "$publish_bridge" == "$PUBLISH_BRIDGE" ]] \
@@ -284,6 +298,7 @@ PY
   docker run -d \
     --name "$name" \
     --network "$PUBLISH_NETWORK" \
+    --add-host "cloud.imcmontanai.ru:host-gateway" \
     --restart unless-stopped \
     --memory 2g \
     --memory-swap 2g \
@@ -305,7 +320,7 @@ PY
     -v "$dest/drafts:/workspace/drafts" \
     -v "$dest/live-context:/home/opencode/live-context" \
     -v "$ROOT_DIR/skills:/opt/imc/skills:ro" \
-    "${mounts[@]}" \
+    ${mounts[@]+"${mounts[@]}"} \
     "${IMAGE_NAME}:${IMAGE_TAG}" \
     serve --hostname 0.0.0.0 --port "$CONTAINER_PORT" >/dev/null
 

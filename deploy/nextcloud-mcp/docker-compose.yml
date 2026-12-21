@@ -3,7 +3,7 @@
 
 services:
   nextcloud-mcp:
-    image: ${NEXTCLOUD_MCP_IMAGE:-ghcr.io/cbcoutinho/nextcloud-mcp-server:v0.272.4}
+    image: ${NEXTCLOUD_MCP_IMAGE:-ghcr.io/cbcoutinho/nextcloud-mcp-server:0.272.4}
     restart: unless-stopped
     logging:
       driver: json-file
@@ -15,6 +15,10 @@ services:
     command: ["--transport", "streamable-http", "--oauth", "--enable-app", "webdav"]
     extra_hosts:
       - "host.docker.internal:host-gateway"
+      # Host /etc/hosts maps cloud.imcmontanai.ru to 127.0.0.1. Compose
+      # networks inherit that stub resolver, so pin the public name to the
+      # host gateway and let nginx terminate TLS.
+      - "cloud.imcmontanai.ru:host-gateway"
     volumes:
       - ${ROOT:-/opt/nextcloud-mcp}/data:/app/data
     ports:

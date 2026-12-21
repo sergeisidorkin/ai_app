@@ -78,3 +78,8 @@ Phase 2 file access through Nextcloud MCP is documented in
 `docs/nextcloud-mcp.md`. The OnlyOffice OpenCode bridge and the thin
 plugin are documented in `docs/office-ai.md`. Project mounts for personal
 consoles stay read-only.
+
+The local stand is described in `docs/office-ai.md`. It uses
+`deploy/opencode/opencode-ctl-local.sh` and a console proxy on
+`http://127.0.0.1:8010`. Production still wakes containers through
+`sudo /opt/opencode/opencode-ctl.sh`.

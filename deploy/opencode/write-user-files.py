@@ -141,6 +141,13 @@ def write_user_files(dest: Path, slot: str, template: Path, descriptor: dict) ->
         template.read_text(encoding="utf-8"),
         0o600,
     )
+    agents = template.with_name("AGENTS.md")
+    if agents.is_file():
+        replace_regular_file(
+            dest / "config" / "AGENTS.md",
+            agents.read_text(encoding="utf-8"),
+            0o600,
+        )
     projects = descriptor.get("projects") or []
     replace_regular_file(
         dest / "mounts.json",

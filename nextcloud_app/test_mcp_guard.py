@@ -204,6 +204,102 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
         self.assertFalse(decision["allowed"])
         self.assertEqual(decision["status"], "denied_policy")
 
+    def test_docx_text_edit_replaces_paragraph_text(self):
+        office_path = REPO_ROOT / "deploy" / "nextcloud-mcp" / "guard" / "office_edit.py"
+        spec = importlib.util.spec_from_file_location("nextcloud_mcp_guard_office_edit", office_path)
+        office = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(office)
+        document_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Тест доступа</w:t></w:r></w:p></w:body>"
+            "</w:document>"
+        )
+        raw = io.BytesIO()
+        with __import__("zipfile").ZipFile(raw, "w") as archive:
+            archive.writestr("word/document.xml", document_xml)
+        updated, replacements = office.apply_docx_edits(
+            raw.getvalue(),
+            [{"old_string": "Тест доступа", "new_string": "Тест доступа\nПроба"}],
+        )
+        self.assertEqual(replacements, 1)
+        with __import__("zipfile").ZipFile(io.BytesIO(updated)) as archive:
+            xml = archive.read("word/document.xml").decode("utf-8")
+        self.assertIn("Проба", xml)
+        self.assertEqual(office.extract_docx_text(raw.getvalue()), "Тест доступа")
+        rewritten = office.rewrite_tools_list(
+            {
+                "result": {
+                    "tools": [
+                        {"name": "nc_webdav_edit_file", "description": "text only"},
+                        {"name": "nc_webdav_read_file", "description": "read"},
+                    ]
+                }
+            }
+        )
+        self.assertIn(".docx", rewritten["result"]["tools"][0]["description"])
+        self.assertIn("visible paragraph text", rewritten["result"]["tools"][1]["description"])
+
+    def test_guard_tool_results_include_result_type(self):
+        guard = _load_guard_app()
+        blocked = guard.blocked_rpc_response(7, "denied")
+        self.assertEqual(blocked["result"]["resultType"], "complete")
+        self.assertTrue(blocked["result"]["isError"])
+        success = guard.tool_call_result(
+            [{"type": "text", "text": "ok"}],
+            is_error=False,
+            structured={"success": True},
+        )
+        self.assertEqual(success["resultType"], "complete")
+        self.assertEqual(success["structuredContent"]["success"], True)
+        source = (REPO_ROOT / "deploy" / "nextcloud-mcp" / "guard" / "app.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("LOCK_CHECK_FAILED_MESSAGE", source)
+        self.assertNotIn(
+            '"message": OPEN_DOCUMENT_MESSAGE,\n            "path": "",',
+            source,
+        )
+        forwarded = guard.tool_params_from_rpc(
+            {
+                "params": {
+                    "name": "nc_webdav_edit_file",
+                    "arguments": {"path": "a.docx"},
+                    "_meta": {
+                        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                        "io.modelcontextprotocol/clientCapabilities": {},
+                    },
+                }
+            },
+            "nc_webdav_read_file",
+            {"path": "a.docx", "parse_document": "raw"},
+        )
+        self.assertEqual(
+            forwarded["_meta"]["io.modelcontextprotocol/protocolVersion"],
+            "2026-07-28",
+        )
+        self.assertEqual(forwarded["name"], "nc_webdav_read_file")
+
+        class HeaderHandler:
+            headers = {
+                "Mcp-Name": "nc_webdav_edit_file",
+                "Mcp-Method": "tools/call",
+                "Mcp-Param-Path": "a.docx",
+                "MCP-Protocol-Version": "2026-07-28",
+            }
+
+        rewritten = guard.upstream_headers(
+            HeaderHandler(),
+            {
+                "method": "tools/call",
+                "params": {"name": "nc_webdav_read_file", "arguments": {"path": "a.docx"}},
+            },
+        )
+        self.assertEqual(rewritten["Mcp-Name"], "nc_webdav_read_file")
+        self.assertEqual(rewritten["Mcp-Method"], "tools/call")
+        self.assertEqual(rewritten["MCP-Protocol-Version"], "2026-07-28")
+        self.assertFalse(any(key.lower().startswith("mcp-param-") for key in rewritten))
+
     def test_sse_upstream_is_forwarded_before_close(self):
         guard = _load_guard_app()
 
@@ -270,6 +366,63 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
             upstream.shutdown()
             upstream.server_close()
 
+    def test_post_proxy_sends_content_length_once(self):
+        guard = _load_guard_app()
+
+        class JsonUpstream(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format, *args):
+                return
+
+            def do_POST(self):
+                body = b'{"ok":true}'
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        class FakeClient:
+            command = "POST"
+            path = "/mcp"
+            headers = {}
+            close_connection = False
+
+            def __init__(self):
+                self.status = None
+                self.headers_out = []
+                self.wfile = io.BytesIO()
+
+            def send_response(self, status):
+                self.status = status
+
+            def send_header(self, key, value):
+                self.headers_out.append((key, value))
+
+            def end_headers(self):
+                return
+
+        upstream = ThreadingHTTPServer(("127.0.0.1", 0), JsonUpstream)
+        thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        thread.start()
+        previous = guard.UPSTREAM_URL
+        guard.UPSTREAM_URL = f"http://127.0.0.1:{upstream.server_address[1]}"
+        client = FakeClient()
+        try:
+            guard.proxy_upstream(client, b"{}")
+            lengths = [
+                value
+                for key, value in client.headers_out
+                if key.lower() == "content-length"
+            ]
+            self.assertEqual(client.status, 401)
+            self.assertEqual(lengths, ["11"])
+            self.assertEqual(client.wfile.getvalue(), b'{"ok":true}')
+        finally:
+            guard.UPSTREAM_URL = previous
+            upstream.shutdown()
+            upstream.server_close()
 
 class NextcloudMcpDeployConfigTests(SimpleTestCase):
     root = REPO_ROOT
@@ -282,7 +435,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         guard = compose["services"]["nextcloud-mcp-guard"]
         self.assertEqual(
             upstream["image"],
-            "${NEXTCLOUD_MCP_IMAGE:-ghcr.io/cbcoutinho/nextcloud-mcp-server:v0.272.4}",
+            "${NEXTCLOUD_MCP_IMAGE:-ghcr.io/cbcoutinho/nextcloud-mcp-server:0.272.4}",
         )
         self.assertEqual(
             upstream["command"],
@@ -295,6 +448,10 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertTrue(compose["networks"]["opencode_llm"]["internal"])
         self.assertTrue(compose["networks"]["nextcloud_mcp_internal"]["internal"])
         self.assertNotIn("nextcloud-mcp", str(guard.get("ports")))
+        self.assertIn("cloud.imcmontanai.ru:host-gateway", upstream.get("extra_hosts") or [])
+        self.assertEqual(guard["environment"]["DJANGO_INTERNAL_HOST"], "localhost")
+        prod_settings = (self.root / "settings" / "prod.py").read_text(encoding="utf-8")
+        self.assertIn('("localhost", "127.0.0.1")', prod_settings)
 
         env_text = (self.root / "deploy" / "nextcloud-mcp" / "nextcloud-mcp.env.example").read_text(
             encoding="utf-8"
@@ -302,14 +459,32 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertIn("MCP_DEPLOYMENT_MODE=login_flow", env_text)
         self.assertIn("NEXTCLOUD_OIDC_CLIENT_ID=", env_text)
         self.assertIn("NEXTCLOUD_OIDC_CLIENT_SECRET=", env_text)
+        self.assertIn("CIMD_ALLOWED_HOSTS=opencode.ai", env_text)
+        self.assertNotIn("ENABLE_DCR=true", env_text)
         self.assertIn("TOKEN_ENCRYPTION_KEY=", env_text)
         self.assertIn("TOKEN_STORAGE_DB=/app/data/tokens.db", env_text)
         self.assertIn("NEXTCLOUD_HOST=", env_text)
         self.assertIn("NEXTCLOUD_MCP_SERVER_URL=", env_text)
         self.assertIn("MCP_GUARD_INTERNAL_TOKEN=", env_text)
-        self.assertIn("ghcr.io/cbcoutinho/nextcloud-mcp-server:v0.272.4", env_text)
+        self.assertIn("ghcr.io/cbcoutinho/nextcloud-mcp-server:0.272.4", env_text)
         self.assertNotIn("NEXTCLOUD_PASSWORD=", env_text)
         self.assertNotIn("nextcloud-mcp-server:latest", env_text)
+
+        nginx = (self.root / "deploy" / "nextcloud-mcp" / "nginx-mcp.example.conf").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("location = /.well-known/oauth-protected-resource/nextcloud-mcp", nginx)
+        self.assertIn(
+            "proxy_pass http://127.0.0.1:4051/.well-known/oauth-protected-resource;",
+            nginx,
+        )
+        self.assertIn("location = /.well-known/oauth-authorization-server/nextcloud-mcp", nginx)
+        self.assertIn(
+            "proxy_pass http://127.0.0.1:4051/.well-known/oauth-authorization-server;",
+            nginx,
+        )
+        self.assertIn("location = /nextcloud-mcp/mcp", nginx)
+        self.assertIn("proxy_pass http://127.0.0.1:4050/mcp;", nginx)
 
     def test_opencode_v2_permissions_deny_delete_and_ask_on_overwrite(self):
         template = json.loads(
@@ -317,7 +492,10 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         )
         server = template["mcp"]["servers"]["nextcloud"]
         self.assertEqual(server["type"], "remote")
-        self.assertEqual(server["url"], "http://nextcloud-mcp-guard:4050/mcp")
+        self.assertEqual(
+            server["url"],
+            "https://cloud.imcmontanai.ru/nextcloud-mcp/mcp",
+        )
         rules = {(item["action"], item["effect"]) for item in template["permissions"]}
         self.assertIn(("nextcloud_nc_webdav_read_file", "allow"), rules)
         self.assertIn(("nextcloud_nc_webdav_list_directory", "allow"), rules)
@@ -327,6 +505,25 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertIn(("nextcloud_nc_webdav_delete*", "deny"), rules)
         self.assertNotIn(("nextcloud_nc_webdav_delete_resource", "allow"), rules)
         self.assertNotIn(("nextcloud_nc_webdav_delete_resource", "ask"), rules)
+        self.assertIn(("shell", "deny"), rules)
+        self.assertIn(("execute", "deny"), rules)
+        self.assertIn(("grep", "deny"), rules)
+        self.assertIn(("glob", "deny"), rules)
+        self.assertIn(("read", "deny"), rules)
+        policy_resources = {item["resource"] for item in template["policies"]}
+        self.assertIn("shell:*", policy_resources)
+        self.assertIn("execute:*", policy_resources)
+        self.assertIn("grep:*", policy_resources)
+        self.assertIn("read:/home/opencode/.local/*", policy_resources)
+        self.assertEqual(
+            template["providers"]["corporate-gateway"]["body"]["enable_thinking"],
+            False,
+        )
+        agents = (self.root / "deploy" / "opencode" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("nextcloud_nc_webdav_edit_file", agents)
+        self.assertIn(".docx", agents)
+        self.assertIn("номер файла", agents)
+        self.assertIn("nc_webdav_write_file", agents)
 
     def test_deploy_hook_syncs_stack_and_does_not_touch_dsh_or_nginx(self):
         workflow = (self.root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
@@ -346,7 +543,13 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
             result = subprocess.run(["bash", "-n", str(script)], check=False, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
         compiled = subprocess.run(
-            [sys.executable, "-m", "py_compile", str(self.root / "deploy" / "nextcloud-mcp" / "guard" / "app.py")],
+            [
+                sys.executable,
+                "-m",
+                "py_compile",
+                str(self.root / "deploy" / "nextcloud-mcp" / "guard" / "app.py"),
+                str(self.root / "deploy" / "nextcloud-mcp" / "guard" / "office_edit.py"),
+            ],
             check=False,
             capture_output=True,
             text=True,
@@ -355,6 +558,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
 
     def test_sync_script_does_not_overwrite_secrets_or_token_db(self):
         script = self.root / "deploy" / "nextcloud-mcp" / "sync-nextcloud-mcp.sh"
+        self.assertIn('chown 1000:0 "$NEXTCLOUD_MCP_ROOT/data"', script.read_text(encoding="utf-8"))
         with __import__("tempfile").TemporaryDirectory() as raw:
             dest = Path(raw) / "opt-mcp"
             dest.mkdir()
@@ -373,6 +577,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
             self.assertEqual(secret.read_text(encoding="utf-8"), "TOKEN_ENCRYPTION_KEY=keep-me\n")
             self.assertEqual(token_db.read_text(encoding="utf-8"), "db\n")
             self.assertTrue((dest / "guard" / "app.py").is_file())
+            self.assertTrue((dest / "guard" / "office_edit.py").is_file())
             second = subprocess.run(
                 ["bash", str(script), str(self.root), str(dest)],
                 check=True,
