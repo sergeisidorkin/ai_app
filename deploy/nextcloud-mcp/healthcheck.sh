@@ -33,6 +33,10 @@ guard_port="${guard_port:-4050}"
 mcp_port="$(env_value NEXTCLOUD_MCP_PORT)"
 mcp_port="${mcp_port:-4051}"
 
+# The socket check is optional. Deploy starts MCP before gunicorn restart,
+# so the preliminary healthcheck must succeed even when the socket is down.
+REQUIRE_DJANGO_SOCKET="${REQUIRE_DJANGO_SOCKET:-0}"
+
 guard_sees_django_socket() {
   local container
   container="$(docker ps --filter name=nextcloud-mcp-guard --format '{{.Names}}' | head -n 1)"
@@ -46,7 +50,11 @@ deadline=$((SECONDS + WAIT_TIMEOUT_SECONDS))
 while (( SECONDS < deadline )); do
   if curl -fsS --max-time 3 "http://127.0.0.1:${guard_port}/health" >/dev/null 2>&1; then
     code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:${mcp_port}/mcp" || true)"
-    if [[ "$code" != "000" && -n "$code" ]] && guard_sees_django_socket; then
+    socket_ok=1
+    if [[ "$REQUIRE_DJANGO_SOCKET" == "1" ]] && ! guard_sees_django_socket; then
+      socket_ok=0
+    fi
+    if [[ "$code" != "000" && -n "$code" && "$socket_ok" == "1" ]]; then
       echo "nextcloud-mcp-healthcheck: ok"
       exit 0
     fi
@@ -54,5 +62,9 @@ while (( SECONDS < deadline )); do
   sleep "$POLL_INTERVAL_SECONDS"
 done
 
-echo "nextcloud-mcp-healthcheck: guard, upstream, or Django unix socket did not become ready" >&2
+if [[ "$REQUIRE_DJANGO_SOCKET" == "1" ]]; then
+  echo "nextcloud-mcp-healthcheck: guard, upstream, or Django unix socket did not become ready" >&2
+else
+  echo "nextcloud-mcp-healthcheck: guard or upstream did not become ready" >&2
+fi
 exit 1

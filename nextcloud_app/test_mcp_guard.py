@@ -721,10 +721,20 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         recreate_at = workflow.index("== Recreate Nextcloud MCP guard after gunicorn restart ==")
         self.assertLess(restart_at, recreate_at)
         self.assertIn("--force-recreate --no-deps nextcloud-mcp-guard", workflow)
+        preliminary = workflow.split("== Nextcloud MCP and guard ==", 1)[1].split(
+            "== Restart Django services ==", 1
+        )[0]
+        self.assertIn('sudo bash "$NEXTCLOUD_MCP_ROOT/healthcheck.sh"', preliminary)
+        self.assertNotIn("REQUIRE_DJANGO_SOCKET=1", preliminary)
+        after_recreate = workflow.split(
+            "== Recreate Nextcloud MCP guard after gunicorn restart ==", 1
+        )[1]
+        self.assertIn("REQUIRE_DJANGO_SOCKET=1", after_recreate)
         health = (self.root / "deploy" / "nextcloud-mcp" / "healthcheck.sh").read_text(
             encoding="utf-8"
         )
         self.assertIn("/run/ai_app/ai_app.sock", health)
+        self.assertIn('REQUIRE_DJANGO_SOCKET="${REQUIRE_DJANGO_SOCKET:-0}"', health)
 
     def test_sync_and_healthcheck_scripts_are_valid_bash(self):
         for name in ("sync-nextcloud-mcp.sh", "healthcheck.sh"):

@@ -445,7 +445,7 @@ jobs:
                 --env-file /opt/nextcloud-mcp/nextcloud-mcp.env \
                 -f /opt/nextcloud-mcp/docker-compose.yml \
                 up -d --force-recreate --no-deps nextcloud-mcp-guard
-              sudo bash /opt/nextcloud-mcp/healthcheck.sh
+              sudo env REQUIRE_DJANGO_SOCKET=1 bash /opt/nextcloud-mcp/healthcheck.sh
             fi
 
             echo "== Local HTTPS check =="
