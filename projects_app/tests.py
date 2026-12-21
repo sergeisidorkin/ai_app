@@ -15393,9 +15393,14 @@ class ReportCheckTests(TestCase):
         self.assertIn("Удалить все примечания перед проверкой", html)
         self.assertIn('name="clear_comments"', html)
         self.assertIn('type="number"', html)
-        self.assertIn("DD", html)
+        html_without_csrf = re.sub(
+            r'<input[^>]*name="csrfmiddlewaretoken"[^>]*>',
+            "",
+            html,
+        )
+        self.assertIn("DD", html_without_csrf)
         self.assertIn("MRK Маркетинг", html)
-        self.assertLess(html.find("Все продукты"), html.find("DD"))
+        self.assertLess(html_without_csrf.find("Все продукты"), html_without_csrf.find("DD"))
         self.assertLess(html.find("Все направления"), html.find("ГЕО"))
         self.assertLess(html.find("Все направления"), html.find("ЭКОН"))
         self.assertLess(html.find("Весь отчет"), html.find("Все разделы"))
