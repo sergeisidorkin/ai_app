@@ -16,7 +16,8 @@
     heartbeatTimer: 0,
     ready: false,
     busy: false,
-    cancelled: false,
+    generation: 0,
+    streamAbort: null,
     connecting: null,
     waking: null,
     renderTimer: 0,
@@ -25,7 +26,9 @@
     model: null,
     modelOpen: false,
     modelsLoading: null,
-    modelSaving: 0
+    modelChain: null,
+    desiredModel: null,
+    serverModel: null
   };
 
   function byId(id) { return document.getElementById(id); }
@@ -268,15 +271,15 @@
     return "IMC Montan AI";
   }
 
-  function applyDocumentMacros(answer) {
+  function applyDocumentMacros(answer, generation) {
     var codes = officeMacros(answer);
-    if (!codes.length || state.cancelled) return Promise.resolve();
+    if (!codes.length || generation !== state.generation) return Promise.resolve();
     setStatus("Вношу правку в документ.");
     var notes = [];
     var chain = Promise.resolve();
     codes.forEach(function (code, index) {
       chain = chain.then(function () {
-        if (state.cancelled) return null;
+        if (generation !== state.generation) return null;
         return askParent("apply-macro", { code: code, author: macroAuthor() }, 30000).then(function (payload) {
           if (!payload) {
             notes.push("Редактор не применил правку " + (index + 1) + ".");
@@ -292,9 +295,11 @@
       });
     });
     return chain.then(function () {
+      if (generation !== state.generation) return null;
       state.macroNote = notes.join("\n");
       paintAssistant(true);
       setStatus(notes.some(function (item) { return item.indexOf("не применил") !== -1; }) ? "Правка не внесена." : "Правка внесена в документ.");
+      return null;
     });
   }
 
@@ -693,6 +698,7 @@
       }
       rememberModel(state.model);
       rememberVariant(state.model, namedVariant(state.model, state.model.variant) || shownVariant(state.model, state.model.variant));
+      state.serverModel = state.model;
     }
     storeCatalog({ current: state.model, models: state.models });
     paintModelButton();
@@ -761,30 +767,51 @@
     paintModelButton();
     if (state.modelOpen) renderModelMenu();
     setStatus("Модель: " + modelTitle(state.model, nextVariant));
-    var ticket = state.modelSaving + 1;
-    state.modelSaving = ticket;
-    api("/office/ai/models/select/", {
-      token: state.documentToken,
-      body: { id: modelId, providerID: providerId, variant: nextVariant }
-    }).then(function (payload) {
-      if (ticket !== state.modelSaving) return;
-      if (!payload.ok) throw new Error(payload.error || "Модель не переключилась.");
-      state.model = payload.current || state.model;
-      if (state.model) {
-        rememberModel(state.model);
-        rememberVariant(state.model, namedVariant(state.model, state.model.variant) || nextVariant);
-      }
-      storeCatalog({ current: state.model, models: state.models });
-      paintModelButton();
-      if (state.modelOpen) renderModelMenu();
-    }).catch(function (err) {
-      if (ticket !== state.modelSaving) return;
-      state.model = previous;
-      storeCatalog({ current: state.model, models: state.models });
-      paintModelButton();
-      if (state.modelOpen) renderModelMenu();
-      setStatus(err.message || "Модель не переключилась.");
+    var request = { id: modelId, providerID: providerId, variant: nextVariant || "" };
+    state.desiredModel = request;
+    var chain = state.modelChain || Promise.resolve();
+    state.modelChain = chain.catch(function () { return null; }).then(function () {
+      if (state.desiredModel !== request) return null;
+      return api("/office/ai/models/select/", {
+        token: state.documentToken,
+        body: { id: modelId, providerID: providerId, variant: nextVariant }
+      }).then(function (payload) {
+        if (state.desiredModel !== request) return null;
+        if (!payload.ok) throw new Error(payload.error || "Модель не переключилась.");
+        state.model = payload.current || state.model;
+        state.serverModel = state.model;
+        if (state.model) {
+          rememberModel(state.model);
+          rememberVariant(state.model, namedVariant(state.model, state.model.variant) || nextVariant);
+        }
+        storeCatalog({ current: state.model, models: state.models });
+        paintModelButton();
+        if (state.modelOpen) renderModelMenu();
+        return payload;
+      }).catch(function (err) {
+        if (state.desiredModel !== request) return null;
+        state.model = state.serverModel || previous;
+        storeCatalog({ current: state.model, models: state.models });
+        paintModelButton();
+        if (state.modelOpen) renderModelMenu();
+        setStatus((err && err.message) || "Модель не переключилась.");
+        return null;
+      });
     });
+  }
+
+  function awaitModel() {
+    var pending = state.modelChain || Promise.resolve();
+    return pending.then(function () {
+      if ((state.modelChain || Promise.resolve()) !== pending) return awaitModel();
+      return null;
+    });
+  }
+
+  function abortStream() {
+    if (!state.streamAbort) return;
+    state.streamAbort.abort();
+    state.streamAbort = null;
   }
 
   function resolveDocument(urls) {
@@ -920,7 +947,8 @@
 
   function stopTurn() {
     if (!state.busy) return;
-    state.cancelled = true;
+    state.generation += 1;
+    abortStream();
     if (state.turnId && state.documentToken) {
       api("/office/ai/turns/" + state.turnId + "/cancel/", { token: state.documentToken, body: {} }).catch(function () {});
     }
@@ -951,7 +979,12 @@
       state.reasoningTimer = 0;
     }
     state.ready = false;
-    state.cancelled = false;
+    var generation = state.generation + 1;
+    state.generation = generation;
+    abortStream();
+    var abort = typeof AbortController === "function" ? new AbortController() : null;
+    state.streamAbort = abort;
+    function current() { return generation === state.generation; }
     state.turnId = "";
     addUserMessage(prompt);
     state.current = addAssistantMessage();
@@ -960,12 +993,15 @@
     closeModelMenu();
     setBusy(true);
     setStatus("Читаю открытый документ.");
-    connectConsole().then(function () {
-      if (state.cancelled) return null;
+    awaitModel().then(function () {
+      if (!current()) return null;
+      return connectConsole();
+    }).then(function () {
+      if (!current()) return null;
       if (!state.documentToken) throw new Error("Документ проекта ещё не подключён.");
       return captureContext();
     }).then(function () {
-      if (state.cancelled) return null;
+      if (!current()) return null;
       setStatus("Отправляю вопрос в консоль.");
       return api("/office/ai/turns/", {
         token: state.documentToken,
@@ -978,7 +1014,7 @@
           current_paragraph: state.context.current_paragraph || ""
         }
       }).then(function (payload) {
-        if (state.cancelled) {
+        if (!current()) {
           if (payload.ok && payload.turn_id) {
             api("/office/ai/turns/" + payload.turn_id + "/cancel/", { token: state.documentToken, body: {} }).catch(function () {});
           }
@@ -991,11 +1027,13 @@
         return fetch("/office/ai/stream/" + state.turnId + "/", {
           method: "GET",
           headers: { Authorization: "Bearer " + state.documentToken },
-          credentials: "same-origin"
+          credentials: "same-origin",
+          signal: abort ? abort.signal : undefined
         }).then(function (response) {
+          if (!current()) return null;
           if (!response.ok) throw new Error("Поток ответа недоступен.");
           return readSse(response, function (event) {
-            if (state.cancelled) return;
+            if (!current()) return;
             if (event.type === "delta") {
               if (state.reasoningStartedAt) noteReasoningEnd();
               state.answer += event.text || "";
@@ -1023,15 +1061,20 @@
               }
             }
           }).then(function () {
-            if (state.cancelled || !state.ready) return null;
-            return applyDocumentMacros(state.answer);
+            if (!current() || !state.ready) return null;
+            return applyDocumentMacros(state.answer, generation);
           });
         });
       });
     }).catch(function (err) {
-      if (!state.cancelled) failTurn(err.message || "Ошибка");
+      if (!current() || (err && err.name === "AbortError")) return null;
+      failTurn(err.message || "Ошибка");
+      return null;
     }).then(function () {
-      if (!state.cancelled) setBusy(false);
+      if (!current()) return null;
+      if (state.streamAbort === abort) state.streamAbort = null;
+      setBusy(false);
+      return null;
     });
   }
 
