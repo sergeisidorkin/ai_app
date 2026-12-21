@@ -339,10 +339,11 @@ def resolve_file_id_path(handler: BaseHTTPRequestHandler, payload: dict, file_id
             "jsonrpc": "2.0",
             "id": "guard-file-id-search",
             "method": "tools/call",
-            "params": {
-                "name": "nc_webdav_search_files",
-                "arguments": {"limit": 5000},
-            },
+            "params": tool_params_from_rpc(
+                payload,
+                "nc_webdav_search_files",
+                {"limit": 5000},
+            ),
         },
     )
     try:
@@ -367,10 +368,11 @@ def resolve_file_id_path(handler: BaseHTTPRequestHandler, payload: dict, file_id
                 "jsonrpc": "2.0",
                 "id": "guard-file-id-list",
                 "method": "tools/call",
-                "params": {
-                    "name": "nc_webdav_list_directory",
-                    "arguments": {"path": current},
-                },
+                "params": tool_params_from_rpc(
+                    payload,
+                    "nc_webdav_list_directory",
+                    {"path": current},
+                ),
             },
         )
         listing = office_edit.tool_result_payload(list_rpc)

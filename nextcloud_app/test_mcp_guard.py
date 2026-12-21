@@ -414,6 +414,69 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
         self.assertEqual(share_payload["params"]["arguments"]["path"], "resolved/76394")
         self.assertEqual(resolved_ids, ["76394", "76394", "76394", "76394"])
 
+    def test_file_id_resolution_forwards_mcp_meta_envelope(self):
+        guard = _load_guard_app()
+        captured = []
+        meta = {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }
+
+        def fake_upstream(handler, payload):
+            captured.append(payload)
+            name = payload["params"]["name"]
+            if name == "nc_webdav_search_files":
+                structured = {"results": []}
+            else:
+                structured = {
+                    "files": [
+                        {
+                            "file_id": "76394",
+                            "path": "376300020RU SS Милькан/09 Итоговый отчет/Новый документ.docx",
+                            "is_directory": False,
+                        }
+                    ]
+                }
+            return {
+                "jsonrpc": "2.0",
+                "id": payload.get("id"),
+                "result": {
+                    "structuredContent": structured,
+                    "content": [{"type": "text", "text": json.dumps(structured)}],
+                },
+            }
+
+        previous = guard.call_upstream_rpc
+        guard.call_upstream_rpc = fake_upstream
+        try:
+            path = guard.resolve_file_id_path(
+                None,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 21,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "nc_webdav_read_file",
+                        "arguments": {"path": "/f/76394"},
+                        "_meta": meta,
+                    },
+                },
+                "76394",
+            )
+        finally:
+            guard.call_upstream_rpc = previous
+        self.assertEqual(
+            path,
+            "376300020RU SS Милькан/09 Итоговый отчет/Новый документ.docx",
+        )
+        self.assertGreaterEqual(len(captured), 2)
+        for payload in captured:
+            self.assertEqual(payload["params"]["_meta"], meta)
+            self.assertIn(
+                payload["params"]["name"],
+                {"nc_webdav_search_files", "nc_webdav_list_directory"},
+            )
+
     def test_sse_upstream_is_forwarded_before_close(self):
         guard = _load_guard_app()
 
@@ -653,6 +716,15 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertNotIn("sync-sidecar.sh", hook)
         self.assertNotIn("dsh-healthcheck", hook)
         self.assertIn("/opt/dsh is not touched", workflow)
+        self.assertIn("RuntimeDirectoryPreserve=yes", workflow)
+        restart_at = workflow.index("== Restart Django services ==")
+        recreate_at = workflow.index("== Recreate Nextcloud MCP guard after gunicorn restart ==")
+        self.assertLess(restart_at, recreate_at)
+        self.assertIn("--force-recreate --no-deps nextcloud-mcp-guard", workflow)
+        health = (self.root / "deploy" / "nextcloud-mcp" / "healthcheck.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("/run/ai_app/ai_app.sock", health)
 
     def test_sync_and_healthcheck_scripts_are_valid_bash(self):
         for name in ("sync-nextcloud-mcp.sh", "healthcheck.sh"):

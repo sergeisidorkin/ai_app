@@ -77,6 +77,9 @@ After merge to `main`, Deploy:
 - copies `deploy/nextcloud-mcp` with `sync-nextcloud-mcp.sh`
 - rebuilds `imc-nextcloud-mcp-guard:local` when the checksum changes
 - starts the stack only when `nextcloud-mcp.env` already exists
+- keeps `/run/ai_app` across gunicorn restart (`RuntimeDirectoryPreserve=yes`)
+- recreates the guard after gunicorn is healthy so the container remounts
+  the live unix socket used for OnlyOffice lock checks
 - does not write secrets and does not reload nginx
 
 Changing `opencode.json.template` also rebuilds `imc-opencode` on the

@@ -33,11 +33,20 @@ guard_port="${guard_port:-4050}"
 mcp_port="$(env_value NEXTCLOUD_MCP_PORT)"
 mcp_port="${mcp_port:-4051}"
 
+guard_sees_django_socket() {
+  local container
+  container="$(docker ps --filter name=nextcloud-mcp-guard --format '{{.Names}}' | head -n 1)"
+  if [[ -z "$container" ]]; then
+    return 1
+  fi
+  docker exec "$container" test -S /run/ai_app/ai_app.sock
+}
+
 deadline=$((SECONDS + WAIT_TIMEOUT_SECONDS))
 while (( SECONDS < deadline )); do
   if curl -fsS --max-time 3 "http://127.0.0.1:${guard_port}/health" >/dev/null 2>&1; then
     code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:${mcp_port}/mcp" || true)"
-    if [[ "$code" != "000" && -n "$code" ]]; then
+    if [[ "$code" != "000" && -n "$code" ]] && guard_sees_django_socket; then
       echo "nextcloud-mcp-healthcheck: ok"
       exit 0
     fi
@@ -45,5 +54,5 @@ while (( SECONDS < deadline )); do
   sleep "$POLL_INTERVAL_SECONDS"
 done
 
-echo "nextcloud-mcp-healthcheck: guard or upstream did not become ready" >&2
+echo "nextcloud-mcp-healthcheck: guard, upstream, or Django unix socket did not become ready" >&2
 exit 1
