@@ -58,12 +58,14 @@ OpenCode credential store, so a model cannot refresh the MCP OAuth token.
 `nc_webdav_read_file` on a `.docx` returns the visible paragraph text
 unless `parse_document=raw` is requested. `nc_webdav_edit_file` on a
 `.docx` is applied by the guard as a text replacement inside the Word
-document, so the console can change Office files without a shell. Guard-generated MCP tool results include
-`resultType: complete`, which OpenCode 2.6.4 requires. Internal
-`tools/call` requests from the guard reuse the original `params._meta`
-envelope, including `protocolVersion` and `clientCapabilities`, and set
-`Mcp-Name` to the internal tool name. The guard
-checks OnlyOffice locks through the Django unix socket with
+document, so the console can change Office files without a shell. `path`
+may be a Nextcloud path, a numeric file id, or a `/f/<id>` link: the guard
+resolves the id to the real path before the read or the edit. Guard-generated
+MCP tool results include `resultType: complete`, which OpenCode 2.6.4
+requires. Internal `tools/call` requests from the guard reuse the original
+`params._meta` envelope, including `protocolVersion` and
+`clientCapabilities`, and set `Mcp-Name` to the internal tool name. The
+guard checks OnlyOffice locks through the Django unix socket with
 `Host: localhost`, so production `ALLOWED_HOSTS` keeps `localhost` for
 that internal call.
 

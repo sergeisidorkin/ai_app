@@ -26,11 +26,13 @@ EDIT_FILE_DESCRIPTION = (
     "current visible document text exactly and must occur once unless replace_all is true. "
     "For .docx, use the extracted paragraph text, not XML and not the file name. "
     "Pass if_match from an earlier nc_webdav_read_file when you have the etag. "
-    "PDFs, spreadsheets, images, audio, video and archives are refused."
+    "PDFs, spreadsheets, images, audio, video and archives are refused. "
+    "path may be a Nextcloud path, a numeric file id, or a /f/<id> link."
 )
 READ_FILE_DESCRIPTION = (
-    "Read a file from Nextcloud. For .docx Word documents the default reply is "
-    "the visible paragraph text, plus the etag for a later edit. "
+    "Read a file from Nextcloud. path may be a Nextcloud path, a numeric "
+    "file id, or a /f/<id> share link. For .docx Word documents the default "
+    "reply is the visible paragraph text, plus the etag for a later edit. "
     "Use parse_document=raw only when the raw file bytes are required."
 )
 
