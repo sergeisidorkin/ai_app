@@ -237,6 +237,13 @@ def office_ai_panel_ui(request):
             "plugin_origins": origins,
         },
     )
-    ancestors = " ".join(["'self'", *origins])
+    # Nextcloud embeds the editor, so frame-ancestors must include the cloud
+    # origin. Keep it out of OFFICE_DSH_PLUGIN_ORIGINS: that list also gates
+    # postMessage and bootstrap, and the iframe parent is the office origin.
+    frame_ancestors = ["'self'", *origins]
+    cloud_origin = "https://cloud.imcmontanai.ru"
+    if cloud_origin not in frame_ancestors:
+        frame_ancestors.append(cloud_origin)
+    ancestors = " ".join(frame_ancestors)
     response["Content-Security-Policy"] = f"frame-ancestors {ancestors}"
     return response
