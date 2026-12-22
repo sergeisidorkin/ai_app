@@ -57,6 +57,20 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn("jwtPayload", script)
         self.assertIn('new TextDecoder("utf-8")', script)
 
+    def test_plugin_recalculates_after_document_edits(self):
+        script = PANEL_JS.read_text(encoding="utf-8")
+        self.assertIn("function callOffice(fn, recalculate)", script)
+        self.assertIn(
+            "window.Asc.plugin.callCommand(fn, false, recalculate === true, function (value) {",
+            script,
+        )
+        self.assertNotIn("callCommand(fn, false, false, function (value)", script)
+        self.assertIn("return JSON.stringify(outcome);\n    }, true);", script)
+        self.assertIn("doc.SearchAndReplace({ search: Asc.scope.aiSelection, replace: Asc.scope.aiEdit });\n          }\n        }, true)", script)
+        self.assertIn("doc.InsertContent([paragraph]);\n        }, true)", script)
+        self.assertIn("if (doc.SetAssistantTrackRevisions) doc.SetAssistantTrackRevisions(true);\n        }, true)", script)
+        self.assertIn("return callOffice(function () {\n      var doc = Api.GetDocument();", script)
+
     def test_post_message_origin_checks(self):
         plugin = PANEL_JS.read_text(encoding="utf-8")
         iframe = IFRAME_JS.read_text(encoding="utf-8")
