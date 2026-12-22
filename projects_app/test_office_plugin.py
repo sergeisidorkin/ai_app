@@ -104,6 +104,7 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("inserts paragraph ok", result.stdout)
         self.assertIn("defines missing oDoc ok", result.stdout)
+        self.assertIn("returns final expression ok", result.stdout)
         self.assertIn("reports macro error ok", result.stdout)
 
     def test_post_message_origin_checks(self):

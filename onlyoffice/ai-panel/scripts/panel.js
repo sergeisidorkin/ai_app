@@ -227,6 +227,75 @@
     }, CAPTURE_TIMEOUT_MS, captured);
   }
 
+  function skipQuoted(src, index, end) {
+    var quote = src[index];
+    var i = index + 1;
+    while (i < end) {
+      if (src[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (src[i] === quote) return i + 1;
+      i += 1;
+    }
+    return end;
+  }
+
+  function lastStatementStart(src, end) {
+    var i = 0;
+    var start = 0;
+    var depth = 0;
+    while (i < end) {
+      var ch = src[i];
+      if (ch === "'" || ch === '"' || ch === "`") {
+        i = skipQuoted(src, i, end);
+        continue;
+      }
+      if (ch === "/" && src[i + 1] === "/") {
+        var line = src.indexOf("\n", i + 2);
+        i = line < 0 || line >= end ? end : line + 1;
+        continue;
+      }
+      if (ch === "/" && src[i + 1] === "*") {
+        var close = src.indexOf("*/", i + 2);
+        i = close < 0 || close >= end ? end : close + 2;
+        continue;
+      }
+      if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+      else if (ch === ")" || ch === "]" || ch === "}") {
+        depth -= 1;
+        if (depth < 0) depth = 0;
+        if (depth === 0 && ch === "}") start = i + 1;
+      } else if (ch === ";" && depth === 0) {
+        start = i + 1;
+      }
+      i += 1;
+    }
+    while (start < end && /\s/.test(src[start])) start += 1;
+    return start;
+  }
+
+  function returnLastExpression(code) {
+    // eval used to return the last expression. A compiled function does not,
+    // so a trailing result such as a count or a status string is returned
+    // explicitly. Declarations and control statements stay unchanged.
+    var src = String(code || "");
+    var end = src.length;
+    while (end > 0 && /\s/.test(src[end - 1])) end -= 1;
+    if (end > 0 && src[end - 1] === ";") {
+      end -= 1;
+      while (end > 0 && /\s/.test(src[end - 1])) end -= 1;
+    }
+    var start = lastStatementStart(src, end);
+    var stmt = src.slice(start, end).replace(/^\s+|\s+$/g, "");
+    if (!stmt) return src;
+    if (/^(var|let|const|if|for|while|do|switch|try|throw|return|function|class|debugger|with|break|continue)\b/.test(stmt)) {
+      return src;
+    }
+    if (stmt.charAt(0) === "{") return src;
+    return src.slice(0, start) + "return (" + src.slice(start, end) + ");" + src.slice(end);
+  }
+
   function macroSource(code) {
     // Document Server 10 lets a plugin command use eval only once. The editor
     // spends that call to start the command, so a second eval inside the
@@ -234,7 +303,7 @@
     // command still returns ok. Compile the block into the command instead.
     // The same editor rejects a command whose source contains "import ".
     // A unicode escape keeps the word out of that scan and still parses.
-    return String(code || "").replace(/import/g, "im\\u0070ort");
+    return returnLastExpression(code).replace(/import/g, "im\\u0070ort");
   }
 
   function buildMacroCommand(code) {

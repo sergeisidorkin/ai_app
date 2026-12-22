@@ -22,6 +22,9 @@ function makeDocument() {
     SetAssistantTrackRevisions() {},
     GetAllParagraphs() {
       return paragraphs;
+    },
+    GetElementsCount() {
+      return paragraphs.length;
     }
   };
   return doc;
@@ -201,6 +204,18 @@ async function main() {
       if (plugin.doc.paragraphs.length !== 1 || plugin.doc.paragraphs[0].GetText() !== "Горное дело") {
         throw new Error("paragraph missing after omitted GetDocument");
       }
+    }
+  );
+
+  await runCase(
+    "returns final expression",
+    'var oDoc = Api.GetDocument();\nvar oPar = Api.CreateParagraph();\noPar.AddText("Привет");\noDoc.Push(oPar);\n"Inserted " + oDoc.GetElementsCount();',
+    function (plugin, reply) {
+      if (!reply.payload.ok) throw new Error("result macro failed: " + reply.payload.error);
+      if (reply.payload.result !== "Inserted 1") {
+        throw new Error("final expression " + reply.payload.result);
+      }
+      if (plugin.doc.paragraphs.length !== 1) throw new Error("paragraph missing after result");
     }
   );
 
