@@ -34,10 +34,10 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn("reply(data.request_id, emptyContext())", script)
         self.assertIn("apply-edit", script)
         self.assertIn("apply-macro", script)
-        self.assertIn("eval(Asc.scope.macroCode)", script)
+        self.assertNotIn("eval(Asc.scope.macroCode)", script)
+        self.assertIn("new Function(source)", script)
         self.assertIn("JSON.stringify(outcome)", script)
-        self.assertIn('window.Asc.scope.macroAuthor = "IMC Montan AI"', script)
-        self.assertIn("SetAssistantTrackRevisions(true, Asc.scope.macroAuthor)", script)
+        self.assertIn('SetAssistantTrackRevisions(true, \\"IMC Montan AI\\")', script)
         self.assertIn("asc_SetLocalTrackRevisions", script)
         self.assertNotIn('execute("StartAction"', script)
         self.assertNotIn('execute("EndAction"', script)
@@ -47,11 +47,12 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn("SetAssistantTrackRevisions", script)
         self.assertIn("InsertContent", script)
         self.assertIn("PasteText", script)
-        self.assertEqual(config["guid"], "asc.{F2E7AA41-F752-4D36-9835-9D6E241D5E3A}")
+        self.assertEqual(config["guid"], "asc.{76BFD3AA-37B7-42A1-86FA-9E498CCE77ED}")
         self.assertNotEqual(config["guid"], "asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}")
         self.assertNotEqual(config["guid"], "asc.{A91C4E70-2B58-4F16-8D3A-6E0F9C1B7A42}")
         self.assertNotEqual(config["guid"], "asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}")
         self.assertNotEqual(config["guid"], "asc.{ADFE07B7-958A-49BC-AED4-23996DFBD36B}")
+        self.assertNotEqual(config["guid"], "asc.{F2E7AA41-F752-4D36-9835-9D6E241D5E3A}")
         self.assertEqual(
             config["variations"][0]["icons"],
             "resources/%theme-type%(light|dark)/icon%scale%(default).png",
@@ -72,7 +73,8 @@ class OfficePluginBridgeTests(SimpleTestCase):
             script,
         )
         self.assertNotIn("callCommand(fn, false, false, function (value)", script)
-        self.assertIn("return JSON.stringify(outcome);\n    }, true);", script)
+        self.assertIn("return JSON.stringify(outcome);", script)
+        self.assertIn("var command = callOffice(commandFn, true);", script)
         self.assertIn("doc.SearchAndReplace({ search: Asc.scope.aiSelection, replace: Asc.scope.aiEdit });\n          }\n        }, true)", script)
         self.assertIn("doc.InsertContent([paragraph]);\n        }, true)", script)
         self.assertIn("if (doc.SetAssistantTrackRevisions) doc.SetAssistantTrackRevisions(true);\n        }, true)", script)
@@ -90,6 +92,19 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("reads paragraphs ok", result.stdout)
         self.assertIn("hung command still replies ok", result.stdout)
+
+    def test_macro_runs_when_document_server_allows_eval_only_once(self):
+        script = ROOT / "projects_app" / "test_office_plugin_macro.js"
+        result = subprocess.run(
+            ["node", str(script)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("inserts paragraph ok", result.stdout)
+        self.assertIn("defines missing oDoc ok", result.stdout)
+        self.assertIn("reports macro error ok", result.stdout)
 
     def test_post_message_origin_checks(self):
         plugin = PANEL_JS.read_text(encoding="utf-8")
@@ -161,8 +176,10 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn("asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}", script)
         self.assertIn("asc.{ADFE07B7-958A-49BC-AED4-23996DFBD36B}", script)
         self.assertIn("asc.{F2E7AA41-F752-4D36-9835-9D6E241D5E3A}", script)
+        self.assertIn("asc.{76BFD3AA-37B7-42A1-86FA-9E498CCE77ED}", script)
         self.assertIn("deploy/onlyoffice/keep_panel_closed.py", script)
         keeper = (ROOT / "deploy" / "onlyoffice" / "keep_panel_closed.py").read_text(encoding="utf-8")
+        self.assertIn("asc.{76BFD3AA-37B7-42A1-86FA-9E498CCE77ED}", keeper)
         self.assertIn("asc.{F2E7AA41-F752-4D36-9835-9D6E241D5E3A}", keeper)
         self.assertIn("asc.{ADFE07B7-958A-49BC-AED4-23996DFBD36B}", keeper)
         self.assertIn("asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}", keeper)

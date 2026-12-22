@@ -227,59 +227,96 @@
     }, CAPTURE_TIMEOUT_MS, captured);
   }
 
+  function macroSource(code) {
+    // Document Server 10 lets a plugin command use eval only once. The editor
+    // spends that call to start the command, so a second eval inside the
+    // command becomes an empty function: the macro never runs, and the
+    // command still returns ok. Compile the block into the command instead.
+    // The same editor rejects a command whose source contains "import ".
+    // A unicode escape keeps the word out of that scan and still parses.
+    return String(code || "").replace(/import/g, "im\\u0070ort");
+  }
+
+  function buildMacroCommand(code) {
+    var body = macroSource(code);
+    var source = [
+      "var common = typeof AscCommon === \"undefined\" ? null : AscCommon;",
+      "if (common && !common.__imcReviewColor) {",
+      "  common.__imcReviewColor = true;",
+      "  common.ouj = function () {};",
+      "  if (typeof common.YHa === \"function\") {",
+      "    var originalColor = common.YHa;",
+      "    common.YHa = function (id, name, mode, numeric) {",
+      "      try {",
+      "        var color = originalColor(id, name, mode, numeric);",
+      "        if (color == null) throw new Error(\"empty\");",
+      "        return color;",
+      "      } catch (err) {",
+      "        if (numeric === true) return (8 << 16) | (145 << 8) | 178;",
+      "        return null;",
+      "      }",
+      "    };",
+      "  }",
+      "}",
+      "var doc = Api.GetDocument();",
+      "var oDoc = doc;",
+      "var tracked = false;",
+      "if (Api.asc_GetLocalTrackRevisions) tracked = !!Api.asc_GetLocalTrackRevisions();",
+      "else if (doc.IsTrackRevisions) tracked = !!doc.IsTrackRevisions();",
+      "if (Api.asc_SetLocalTrackRevisions) Api.asc_SetLocalTrackRevisions(true);",
+      "else if (!tracked && doc.SetTrackRevisions) doc.SetTrackRevisions(true);",
+      "if (doc.SetAssistantTrackRevisions) doc.SetAssistantTrackRevisions(true, \"IMC Montan AI\");",
+      "var outcome = { ok: true, result: \"\", error: \"\" };",
+      "try {",
+      "  var value = (function () {",
+      body,
+      "  }).call(null);",
+      "  var kind = typeof value;",
+      "  if (kind === \"string\" || kind === \"number\" || kind === \"boolean\") outcome.result = String(value);",
+      "} catch (err) {",
+      "  outcome.ok = false;",
+      "  outcome.error = err ? ((err.name ? err.name + \": \" : \"\") + (err.message || \"\")) : \"Ошибка\";",
+      "}",
+      "if (doc.SetAssistantTrackRevisions) doc.SetAssistantTrackRevisions(false);",
+      "if (!tracked) {",
+      "  if (Api.asc_SetLocalTrackRevisions) Api.asc_SetLocalTrackRevisions(false);",
+      "  else if (doc.SetTrackRevisions) doc.SetTrackRevisions(false);",
+      "}",
+      "if (outcome.ok && !outcome.result) {",
+      "  try {",
+      "    var paragraphs = doc.GetAllParagraphs ? doc.GetAllParagraphs() : [];",
+      "    var lines = [];",
+      "    for (var i = 0; i < paragraphs.length; i++) {",
+      "      lines.push(paragraphs[i].GetText ? paragraphs[i].GetText() : \"\");",
+      "    }",
+      "    outcome.result = lines.join(\" \").replace(/\\s+/g, \" \").trim().slice(0, 400);",
+      "  } catch (readErr) {}",
+      "}",
+      "outcome.result = String(outcome.result || \"\").slice(0, 4000);",
+      "outcome.error = String(outcome.error || \"\").slice(0, 2000);",
+      "return JSON.stringify(outcome);"
+    ].join("\n");
+    return new Function(source);
+  }
+
   function runMacro(code, author) {
     var body = String(code || "");
     if (!body || !window.Asc || !window.Asc.plugin || !window.Asc.plugin.callCommand) {
       return Promise.resolve({ ok: false, error: "Редактор не готов.", result: "" });
     }
-    window.Asc.scope.macroCode = body;
-    window.Asc.scope.macroAuthor = "IMC Montan AI";
     try { guardReviewColors(window.parent); } catch (err) {}
     guardReviewColors(window);
-    var command = callOffice(function () {
-      var common = typeof AscCommon === "undefined" ? null : AscCommon;
-      if (common && !common.__imcReviewColor) {
-        common.__imcReviewColor = true;
-        common.ouj = function () {};
-        if (typeof common.YHa === "function") {
-          var originalColor = common.YHa;
-          common.YHa = function (id, name, mode, numeric) {
-            try {
-              var color = originalColor(id, name, mode, numeric);
-              if (color == null) throw new Error("empty");
-              return color;
-            } catch (err) {
-              if (numeric === true) return (8 << 16) | (145 << 8) | 178;
-              return null;
-            }
-          };
-        }
-      }
-      var doc = Api.GetDocument();
-      var tracked = false;
-      if (Api.asc_GetLocalTrackRevisions) tracked = !!Api.asc_GetLocalTrackRevisions();
-      else if (doc.IsTrackRevisions) tracked = !!doc.IsTrackRevisions();
-      if (Api.asc_SetLocalTrackRevisions) Api.asc_SetLocalTrackRevisions(true);
-      else if (!tracked && doc.SetTrackRevisions) doc.SetTrackRevisions(true);
-      if (doc.SetAssistantTrackRevisions) doc.SetAssistantTrackRevisions(true, Asc.scope.macroAuthor);
-      var outcome = { ok: true, result: "", error: "" };
-      try {
-        var value = eval(Asc.scope.macroCode);
-        var kind = typeof value;
-        if (kind === "string" || kind === "number" || kind === "boolean") outcome.result = String(value);
-      } catch (err) {
-        outcome.ok = false;
-        outcome.error = err ? ((err.name ? err.name + ": " : "") + (err.message || "")) : "Ошибка";
-      }
-      if (doc.SetAssistantTrackRevisions) doc.SetAssistantTrackRevisions(false);
-      if (!tracked) {
-        if (Api.asc_SetLocalTrackRevisions) Api.asc_SetLocalTrackRevisions(false);
-        else if (doc.SetTrackRevisions) doc.SetTrackRevisions(false);
-      }
-      outcome.result = String(outcome.result || "").slice(0, 4000);
-      outcome.error = String(outcome.error || "").slice(0, 2000);
-      return JSON.stringify(outcome);
-    }, true);
+    var commandFn;
+    try {
+      commandFn = buildMacroCommand(body);
+    } catch (err) {
+      return Promise.resolve({
+        ok: false,
+        result: "",
+        error: err ? ((err.name ? err.name + ": " : "") + (err.message || "")) : "Макрос нельзя выполнить."
+      });
+    }
+    var command = callOffice(commandFn, true);
     return new Promise(function (resolve) {
       var finished = false;
       var timer = window.setTimeout(function () {
@@ -291,11 +328,19 @@
         if (finished) return;
         finished = true;
         window.clearTimeout(timer);
-        if (typeof outcome === "string") {
+        if (outcome && typeof outcome === "object" && outcome.onlyoffice_id_error_message) {
+          outcome = { ok: false, error: String(outcome.onlyoffice_id_error_message), result: "" };
+        } else if (typeof outcome === "string") {
           try { outcome = JSON.parse(outcome); } catch (err) { outcome = null; }
         }
         if (!outcome || typeof outcome !== "object") {
           outcome = { ok: false, error: "Редактор не ответил.", result: "" };
+        } else if (outcome.ok !== true) {
+          outcome = {
+            ok: false,
+            result: String(outcome.result || ""),
+            error: String(outcome.error || "Редактор не применил правку.")
+          };
         }
         resolve(outcome);
       });

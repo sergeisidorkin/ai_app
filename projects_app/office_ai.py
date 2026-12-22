@@ -567,7 +567,7 @@ def build_prompt(prompt, selection, preset, file_key, relative):
         "Внутри блока — только операторы JavaScript API документа, без функции-обёртки, "
         "комментариев и markdown. Последнее выражение можно вернуть как результат. "
         "Не вызывай SetTrackRevisions и SetAssistantTrackRevisions. "
-        "Документ: var oDoc = Api.GetDocument(). "
+        "Каждый блок начинай с var oDoc = Api.GetDocument(). "
         "Абзац: var oPar = Api.CreateParagraph(); oPar.AddText(\"текст\"); "
         "стиль заголовка oPar.SetStyle(oDoc.GetStyle(\"Heading 1\")) или \"Заголовок 1\". "
         "Вставка в курсор: oDoc.InsertContent([oPar]). В конец: oDoc.Push(oPar). "
