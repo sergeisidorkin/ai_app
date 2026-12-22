@@ -25,6 +25,7 @@ from core.opencode_client import (
     DONE_TYPES,
     OpenCodeClient,
     OpenCodeClientError,
+    OpenCodeSessionMissing,
     event_reasoning_delta,
     event_reasoning_ended,
     event_status_text,
@@ -304,20 +305,44 @@ def ensure_office_chat_session(user, workspace, file_key, client=None, chat=None
             file_key=file_key,
         )
     directory = container_project_directory(workspace)
+    title = f"OnlyOffice {relative or file_key[:8]}"
+    if chat.opencode_session_id and _stored_session_missing(session, chat.opencode_session_id):
+        chat.opencode_session_id = ""
     if not chat.opencode_session_id:
-        chat.opencode_session_id = session.create_session(
-            directory,
-            title=f"OnlyOffice {relative or file_key[:8]}",
-        )
-        chat.save(update_fields=["opencode_session_id", "updated_at"])
+        _store_chat_session(session, chat, directory, title)
     ensure_model = getattr(session, "ensure_session_model", None)
     if callable(ensure_model):
-        ensure_model(chat.opencode_session_id)
+        try:
+            ensure_model(chat.opencode_session_id)
+        except OpenCodeSessionMissing:
+            chat.opencode_session_id = ""
+            _store_chat_session(session, chat, directory, title)
+            ensure_model(chat.opencode_session_id)
     return chat
 
 
+def _stored_session_missing(session, session_id):
+    getter = getattr(session, "get_session", None)
+    if not callable(getter) or not session_id:
+        return False
+    try:
+        getter(session_id)
+    except OpenCodeSessionMissing:
+        return True
+    return False
+
+
+def _store_chat_session(session, chat, directory, title):
+    chat.opencode_session_id = session.create_session(directory, title=title)
+    chat.save(update_fields=["opencode_session_id", "updated_at"])
+
+
 def prepare_office_console(user, workspace, file_key):
-    chat = ensure_office_chat_session(user, workspace, file_key)
+    try:
+        chat = ensure_office_chat_session(user, workspace, file_key)
+    except OpenCodeClientError as exc:
+        status = getattr(exc, "status", 502) or 502
+        raise OfficeAiError(str(exc), status if status >= 400 else 502) from exc
     return {
         "session_id": chat.opencode_session_id,
         "console_url": office_console_open_url(chat.opencode_session_id),

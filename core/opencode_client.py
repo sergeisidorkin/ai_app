@@ -47,7 +47,15 @@ STREAM_TYPES = (
 
 
 class OpenCodeClientError(RuntimeError):
-    pass
+    def __init__(self, message, status=502):
+        super().__init__(message)
+        self.status = status
+
+
+class OpenCodeSessionMissing(OpenCodeClientError):
+    def __init__(self, session_id=""):
+        super().__init__("Сессия персональной консоли больше не существует.", 404)
+        self.session_id = str(session_id or "")
 
 
 class OpenCodeClient:
@@ -75,7 +83,10 @@ class OpenCodeClient:
         except requests.RequestException as exc:
             raise OpenCodeClientError("Персональная консоль OpenCode недоступна.") from exc
         if response.status_code >= 400:
-            raise OpenCodeClientError("Персональная консоль OpenCode вернула ошибку.")
+            raise OpenCodeClientError(
+                "Персональная консоль OpenCode вернула ошибку.",
+                response.status_code,
+            )
         if response.status_code == 204 or not getattr(response, "content", b""):
             return {}
         try:
@@ -99,7 +110,12 @@ class OpenCodeClient:
         return session_id
 
     def get_session(self, session_id: str) -> dict[str, Any]:
-        body = self._json("GET", f"/api/session/{session_id}")
+        try:
+            body = self._json("GET", f"/api/session/{session_id}")
+        except OpenCodeClientError as exc:
+            if exc.status == 404:
+                raise OpenCodeSessionMissing(session_id) from exc
+            raise
         data = body.get("data") if isinstance(body.get("data"), dict) else body
         return data if isinstance(data, dict) else {}
 
