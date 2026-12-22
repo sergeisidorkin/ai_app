@@ -10,9 +10,10 @@ APP_ENV="$ROOT/.env.dev"
 COMPOSE=(docker compose -f "$DIR/docker-compose.local.yml" --project-directory "$DIR")
 CONTAINER=onlyoffice-documentserver-local
 NEXTCLOUD_CONTAINER=nextcloud-nextcloud-1
-AI_GUID='asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}'
-OLD_AI_GUID='asc.{A91C4E70-2B58-4F16-8D3A-6E0F9C1B7A42}'
-OLDER_AI_GUID='asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}'
+AI_GUID='asc.{ADFE07B7-958A-49BC-AED4-23996DFBD36B}'
+OLD_AI_GUID='asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}'
+OLDER_AI_GUID='asc.{A91C4E70-2B58-4F16-8D3A-6E0F9C1B7A42}'
+OLDEST_AI_GUID='asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}'
 STYLES_GUID='asc.{B0DC41D8-05AC-45D3-8125-05592447BE15}'
 
 if ! docker network inspect nextcloud_default >/dev/null 2>&1; then
@@ -80,7 +81,7 @@ install_plugin() {
 # so the panel picks up the script without a stale copy of the old button.
 AI_STAMP="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()[:8])' "$ROOT/onlyoffice/ai-panel/scripts/panel.js")"
 AI_FOLDER="${AI_GUID}-${AI_STAMP}"
-docker exec "$CONTAINER" find /var/www/onlyoffice/documentserver/sdkjs-plugins -mindepth 1 -maxdepth 1 -type d \( -name "${AI_GUID}*" -o -name "${OLD_AI_GUID}*" -o -name "${OLDER_AI_GUID}*" \) -exec rm -rf {} +
+docker exec "$CONTAINER" find /var/www/onlyoffice/documentserver/sdkjs-plugins -mindepth 1 -maxdepth 1 -type d \( -name "${AI_GUID}*" -o -name "${OLD_AI_GUID}*" -o -name "${OLDER_AI_GUID}*" -o -name "${OLDEST_AI_GUID}*" \) -exec rm -rf {} +
 install_plugin "$AI_FOLDER" "$ROOT/onlyoffice/ai-panel"
 install_plugin "$STYLES_GUID" "$ROOT/onlyoffice/styles-panel"
 echo "Plugins are served"

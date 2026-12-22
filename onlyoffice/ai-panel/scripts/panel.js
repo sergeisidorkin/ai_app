@@ -109,13 +109,14 @@
     };
   }
 
-  function callOffice(fn) {
+  function callOffice(fn, recalculate) {
     return new Promise(function (resolve) {
       if (!window.Asc || !window.Asc.plugin || !window.Asc.plugin.callCommand) {
         resolve("");
         return;
       }
-      window.Asc.plugin.callCommand(fn, false, false, function (value) {
+      // isCalc false skips document recalculation, so Word edits never appear.
+      window.Asc.plugin.callCommand(fn, false, recalculate === true, function (value) {
         resolve(value == null ? "" : value);
       });
     });
@@ -231,7 +232,7 @@
       outcome.result = String(outcome.result || "").slice(0, 4000);
       outcome.error = String(outcome.error || "").slice(0, 2000);
       return JSON.stringify(outcome);
-    });
+    }, true);
     return new Promise(function (resolve) {
       var finished = false;
       var timer = window.setTimeout(function () {
@@ -264,7 +265,7 @@
       ? callOffice(function () {
           var doc = Api.GetDocument();
           if (doc.SetAssistantTrackRevisions) doc.SetAssistantTrackRevisions(true);
-        })
+        }, true)
       : Promise.resolve();
     return prepare.then(function () {
       if (mode === "replace") {
@@ -277,7 +278,7 @@
           if (doc.SearchAndReplace) {
             doc.SearchAndReplace({ search: Asc.scope.aiSelection, replace: Asc.scope.aiEdit });
           }
-        }).then(function () { return true; });
+        }, true).then(function () { return true; });
       }
       if (mode === "insert" || review) {
         return callOffice(function () {
@@ -287,7 +288,7 @@
           var paragraph = Api.CreateParagraph();
           paragraph.AddText(Asc.scope.aiEdit);
           doc.InsertContent([paragraph]);
-        }).then(function () { return true; });
+        }, true).then(function () { return true; });
       }
       window.Asc.plugin.executeMethod("PasteText", [body]);
       return true;

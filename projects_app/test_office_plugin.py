@@ -43,8 +43,10 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn("SetAssistantTrackRevisions", script)
         self.assertIn("InsertContent", script)
         self.assertIn("PasteText", script)
+        self.assertEqual(config["guid"], "asc.{ADFE07B7-958A-49BC-AED4-23996DFBD36B}")
         self.assertNotEqual(config["guid"], "asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}")
         self.assertNotEqual(config["guid"], "asc.{A91C4E70-2B58-4F16-8D3A-6E0F9C1B7A42}")
+        self.assertNotEqual(config["guid"], "asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}")
         self.assertEqual(
             config["variations"][0]["icons"],
             "resources/%theme-type%(light|dark)/icon%scale%(default).png",
@@ -56,6 +58,20 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn('pushUnique(urls, "/f/" + String(data.fileId))', script)
         self.assertIn("jwtPayload", script)
         self.assertIn('new TextDecoder("utf-8")', script)
+
+    def test_plugin_recalculates_after_document_edits(self):
+        script = PANEL_JS.read_text(encoding="utf-8")
+        self.assertIn("function callOffice(fn, recalculate)", script)
+        self.assertIn(
+            "window.Asc.plugin.callCommand(fn, false, recalculate === true, function (value) {",
+            script,
+        )
+        self.assertNotIn("callCommand(fn, false, false, function (value)", script)
+        self.assertIn("return JSON.stringify(outcome);\n    }, true);", script)
+        self.assertIn("doc.SearchAndReplace({ search: Asc.scope.aiSelection, replace: Asc.scope.aiEdit });\n          }\n        }, true)", script)
+        self.assertIn("doc.InsertContent([paragraph]);\n        }, true)", script)
+        self.assertIn("if (doc.SetAssistantTrackRevisions) doc.SetAssistantTrackRevisions(true);\n        }, true)", script)
+        self.assertIn("return callOffice(function () {\n      var doc = Api.GetDocument();", script)
 
     def test_post_message_origin_checks(self):
         plugin = PANEL_JS.read_text(encoding="utf-8")
@@ -123,9 +139,12 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn("asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}", script)
         self.assertIn("asc.{A91C4E70-2B58-4F16-8D3A-6E0F9C1B7A42}", script)
         self.assertIn("asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}", script)
+        self.assertIn("asc.{ADFE07B7-958A-49BC-AED4-23996DFBD36B}", script)
         self.assertIn("deploy/onlyoffice/keep_panel_closed.py", script)
         keeper = (ROOT / "deploy" / "onlyoffice" / "keep_panel_closed.py").read_text(encoding="utf-8")
+        self.assertIn("asc.{ADFE07B7-958A-49BC-AED4-23996DFBD36B}", keeper)
         self.assertIn("asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}", keeper)
+        self.assertIn("PREVIOUS_GUIDS", keeper)
         self.assertIn('!==e&&this.openUIPlugin(e)', keeper)
         self.assertIn("apps/api/documents/api.js", keeper)
         self.assertIn('print("skipped")', keeper)
