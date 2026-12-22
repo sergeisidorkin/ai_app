@@ -74,16 +74,43 @@
     return urls;
   }
 
-  function execute(method, args) {
+  var METHOD_TIMEOUT_MS = 1500;
+  var COMMAND_TIMEOUT_MS = 2500;
+  var CAPTURE_TIMEOUT_MS = 8000;
+
+  function withTimeout(start, timeoutMs, fallback) {
     return new Promise(function (resolve) {
+      var finished = false;
+      var timer = 0;
+      function done(value) {
+        if (finished) return;
+        finished = true;
+        if (timer) window.clearTimeout(timer);
+        resolve(value);
+      }
+      if (timeoutMs > 0) {
+        timer = window.setTimeout(function () {
+          done(fallback);
+        }, timeoutMs);
+      }
+      try {
+        start(done);
+      } catch (err) {
+        done(fallback);
+      }
+    });
+  }
+
+  function execute(method, args) {
+    return withTimeout(function (done) {
       if (!window.Asc || !window.Asc.plugin || !window.Asc.plugin.executeMethod) {
-        resolve("");
+        done("");
         return;
       }
       window.Asc.plugin.executeMethod(method, args || [], function (value) {
-        resolve(value == null ? "" : value);
+        done(value == null ? "" : value);
       });
-    });
+    }, METHOD_TIMEOUT_MS, "");
   }
 
   function guardReviewColors(target) {
@@ -109,17 +136,17 @@
     };
   }
 
-  function callOffice(fn, recalculate) {
-    return new Promise(function (resolve) {
+  function callOffice(fn, recalculate, timeoutMs) {
+    return withTimeout(function (done) {
       if (!window.Asc || !window.Asc.plugin || !window.Asc.plugin.callCommand) {
-        resolve("");
+        done("");
         return;
       }
       // isCalc false skips document recalculation, so Word edits never appear.
       window.Asc.plugin.callCommand(fn, false, recalculate === true, function (value) {
-        resolve(value == null ? "" : value);
+        done(value == null ? "" : value);
       });
-    });
+    }, timeoutMs || 0, "");
   }
 
   function paragraphFallback() {
@@ -146,38 +173,58 @@
         }
       }
       return lines.join("\n");
-    });
+    }, false, COMMAND_TIMEOUT_MS);
+  }
+
+  function emptyContext() {
+    return {
+      type: "office-ai-context",
+      selection: "",
+      headings: "",
+      current_paragraph: "",
+      document_text: "",
+      paragraphs: 0
+    };
+  }
+
+  function headingTextOf(headings) {
+    if (Array.isArray(headings)) {
+      return headings.map(function (item) {
+        return typeof item === "string" ? item : (item && item.GetText ? item.GetText() : String(item || ""));
+      }).join("\n");
+    }
+    return String(headings || "");
+  }
+
+  function currentTextOf(current) {
+    return current && current.GetText ? current.GetText() : String(current || "");
   }
 
   function captureContext() {
-    return Promise.all([
-      execute("GetSelectedText", [{ Numbering: false, Math: false, TableCellSeparator: "\n", ParaSeparator: "\n", TabSymbol: "\t" }]),
-      execute("GetAllHeadingParagraphs", []),
-      execute("GetCurrentParagraph", []),
-      execute("ConvertDocument", ["markdown"])
-    ]).then(function (parts) {
-      var selection = String(parts[0] || "");
-      var headings = parts[1];
-      var current = parts[2];
-      var markdown = parts[3];
-      var headingText = Array.isArray(headings)
-        ? headings.map(function (item) { return typeof item === "string" ? item : (item && item.GetText ? item.GetText() : String(item || "")); }).join("\n")
-        : String(headings || "");
-      var currentText = current && current.GetText ? current.GetText() : String(current || "");
-      var ready = Promise.resolve(String(markdown || ""));
-      if (!markdown) ready = paragraphFallback();
-      return ready.then(function (documentText) {
-        var paragraphs = String(documentText || "").split(/\n+/).filter(Boolean).length;
-        return {
-          type: "office-ai-context",
-          selection: selection,
-          headings: headingText,
-          current_paragraph: currentText,
-          document_text: String(documentText || ""),
-          paragraphs: paragraphs
-        };
-      });
+    // ConvertDocument runs inside the editor with no try/catch. A throw there
+    // is a fatal OnlyOffice document error, and the plugin cannot catch it.
+    // Read the open document with callCommand instead: that path swallows
+    // exceptions, and a hung read times out so send can still reach Django.
+    var captured = emptyContext();
+    var work = execute("GetSelectedText", [{ Numbering: false, Math: false, TableCellSeparator: "\n", ParaSeparator: "\n", TabSymbol: "\t" }]).then(function (selection) {
+      captured.selection = String(selection || "");
+      return execute("GetAllHeadingParagraphs", []);
+    }).then(function (headings) {
+      captured.headings = headingTextOf(headings);
+      return execute("GetCurrentParagraph", []);
+    }).then(function (current) {
+      captured.current_paragraph = currentTextOf(current);
+      return paragraphFallback();
+    }).then(function (documentText) {
+      captured.document_text = String(documentText || "");
+      captured.paragraphs = captured.document_text.split(/\n+/).filter(Boolean).length;
+      return captured;
+    }).catch(function () {
+      return captured;
     });
+    return withTimeout(function (done) {
+      work.then(done, function () { done(captured); });
+    }, CAPTURE_TIMEOUT_MS, captured);
   }
 
   function runMacro(code, author) {
@@ -310,7 +357,9 @@
     }
     if (command === "capture-context" || command === "office-ai-capture-context") {
       captureContext().then(function (payload) {
-        reply(data.request_id, payload);
+        reply(data.request_id, payload || emptyContext());
+      }, function () {
+        reply(data.request_id, emptyContext());
       });
       return;
     }
