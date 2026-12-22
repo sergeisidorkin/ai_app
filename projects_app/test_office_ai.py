@@ -9,11 +9,12 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from checklists_app.models import ProjectWorkspace
-from core.opencode_client import OpenCodeClient, parse_sse_data
+from core.opencode_client import OpenCodeClient, OpenCodeClientError, OpenCodeSessionMissing, parse_sse_data
 from nextcloud_app.models import OnlyOfficeOpenDocument
 from projects_app.models import ProjectRegistration
 from projects_app.office_ai import (
     OfficeAiError,
+    ensure_office_chat_session,
     live_context_path,
     office_model_catalog,
     resolve_office_document,
@@ -21,7 +22,7 @@ from projects_app.office_ai import (
     stream_turn,
     write_user_live_context,
 )
-from projects_app.office_ai_models import OfficeAiTurn
+from projects_app.office_ai_models import OfficeAiChat, OfficeAiTurn
 from projects_app.office_dsh import issue_document_token, issue_user_token, resolve_document
 
 
@@ -323,7 +324,7 @@ class OfficeAiBridgeTests(TestCase):
         self.assertContains(page, "background: #a0a0a0; color: #fff")
         self.assertContains(page, ".icon-btn.ready, .icon-btn.stop { background: #333; color: #fff; }")
         self.assertContains(page, "projects_app/office_ai_icons.js")
-        self.assertContains(page, "20261222i")
+        self.assertContains(page, "20261222j")
         self.assertContains(page, ".thinking-chevron { width: 14px; height: 14px; display: inline-flex; color: #a3a3a3; opacity: 0;")
         self.assertContains(page, ".thinking-toggle:hover .thinking-chevron, .thinking.open .thinking-chevron { opacity: 1; }")
         self.assertContains(page, "border-left: 1.5px solid #d4d4d8; color: #737373;")
@@ -331,6 +332,9 @@ class OfficeAiBridgeTests(TestCase):
         panel_js = (Path(__file__).resolve().parents[1] / "projects_app" / "static" / "projects_app" / "office_ai_panel.js").read_text(encoding="utf-8")
         self.assertIn("button.disabled = state.busy;", panel_js)
         self.assertIn("function displayModelName(item)", panel_js)
+        self.assertIn("JSON.parse(text)", panel_js)
+        self.assertIn("Консоль вернула не JSON.", panel_js)
+        self.assertNotIn("return response.json().then(function (payload) {", panel_js)
         self.assertIn("function setProjectFolder(name)", panel_js)
         self.assertIn("setProjectFolder(payload.project_folder);", panel_js)
         self.assertIn("function formatThoughtDuration(ms)", panel_js)
@@ -520,6 +524,84 @@ class OfficeAiBridgeTests(TestCase):
         self.assertEqual(response.json()["session_id"], "ses-panel")
         self.assertIn("/ai-console/?", response.json()["console_url"])
         prepare.assert_called_once()
+
+    def test_missing_opencode_session_is_recreated(self):
+        file_key = resolve_document(
+            self.staff,
+            ["https://cloud.example/Projects/Alpha/report.docx"],
+        )["file_key"]
+        chat = OfficeAiChat.objects.create(
+            workspace=self.workspace,
+            user=self.staff,
+            file_key=file_key,
+            opencode_session_id="ses-missing",
+        )
+
+        class StaleSessionClient:
+            def __init__(self):
+                self.created = []
+                self.ensured = []
+
+            def get_session(self, session_id):
+                if session_id == "ses-missing":
+                    raise OpenCodeSessionMissing(session_id)
+                return {
+                    "id": session_id,
+                    "model": {"id": "openrouter/qwen/qwen3.5-27b", "providerID": "corporate-gateway"},
+                }
+
+            def create_session(self, directory, title=""):
+                self.created.append((directory, title))
+                return "ses-new"
+
+            def ensure_session_model(self, session_id):
+                self.ensured.append(session_id)
+
+        client = StaleSessionClient()
+        restored = ensure_office_chat_session(
+            self.staff,
+            self.workspace,
+            file_key,
+            client=client,
+            chat=chat,
+        )
+        chat.refresh_from_db()
+        self.assertEqual(restored.opencode_session_id, "ses-new")
+        self.assertEqual(chat.opencode_session_id, "ses-new")
+        self.assertTrue(client.created[0][0].startswith("/projects/"))
+        self.assertIn("Мост AI", client.created[0][0])
+        self.assertEqual(client.ensured, ["ses-new"])
+
+    def test_ready_returns_json_when_the_console_call_fails(self):
+        resolved = resolve_document(
+            self.staff,
+            ["https://cloud.example/Projects/Alpha/report.docx"],
+        )
+        token = issue_document_token(self.staff, self.workspace, resolved["file_key"])
+
+        class DownClient:
+            def get_session(self, session_id):
+                raise OpenCodeClientError("Персональная консоль OpenCode недоступна.")
+
+            def create_session(self, directory, title=""):
+                raise OpenCodeClientError("Персональная консоль OpenCode недоступна.")
+
+            def ensure_session_model(self, session_id):
+                raise OpenCodeClientError("Персональная консоль OpenCode недоступна.")
+
+        with patch("projects_app.office_ai.client_for_user", return_value=DownClient()):
+            response = self.client.post(
+                "/office/ai/ready/",
+                data="{}",
+                content_type="application/json",
+                HTTP_AUTHORIZATION="Bearer " + token,
+            )
+        self.assertEqual(response.status_code, 502, response.content)
+        self.assertEqual(response["Content-Type"].split(";")[0], "application/json")
+        payload = response.json()
+        self.assertFalse(payload["ok"])
+        self.assertIn("недоступна", payload["error"])
+        self.assertNotIn(b"<!doctype", response.content.lower())
 
     def test_panel_models_come_from_the_personal_console(self):
         resolved = resolve_document(
@@ -797,3 +879,18 @@ class OpenCodeClientContractTests(TestCase):
         self.assertEqual(models[0]["variants"], ["none", "thinking"])
         self.assertNotIn("settings", models[0])
         self.assertNotIn("secret-should-not-leak", json.dumps(models))
+
+    def test_missing_session_get_is_reported_as_missing(self):
+        class MissingHttp(FakeHttp):
+            def request(self, method, url, json=None, auth=None, timeout=None):
+                self.calls.append((method, url, json, auth))
+                body = {"_tag": "SessionNotFoundError", "message": "Session not found"}
+                return type(
+                    "Resp",
+                    (),
+                    {"status_code": 404, "content": b"{}", "json": lambda self: body},
+                )()
+
+        client = OpenCodeClient("http://127.0.0.1:4100", "secret", http=MissingHttp())
+        with self.assertRaises(OpenCodeSessionMissing):
+            client.get_session("ses-gone")

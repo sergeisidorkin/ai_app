@@ -106,7 +106,14 @@
       credentials: "same-origin",
       body: options.body ? JSON.stringify(options.body) : undefined
     }).then(function (response) {
-      return response.json().then(function (payload) {
+      return response.text().then(function (text) {
+        var payload;
+        try {
+          payload = text ? JSON.parse(text) : {};
+        } catch (err) {
+          throw new Error("Консоль вернула не JSON.");
+        }
+        if (!payload || typeof payload !== "object") payload = {};
         payload.httpStatus = response.status;
         return payload;
       });
