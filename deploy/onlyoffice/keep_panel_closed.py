@@ -8,7 +8,12 @@ import gzip
 import sys
 from pathlib import Path
 
-GUID = "asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}"
+GUID = "asc.{ADFE07B7-958A-49BC-AED4-23996DFBD36B}"
+PREVIOUS_GUIDS = (
+    "asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}",
+    "asc.{A91C4E70-2B58-4F16-8D3A-6E0F9C1B7A42}",
+    "asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}",
+)
 NEEDLE = 'i&&this.openUIPlugin(e),t.pluginClose.on'
 REPLACEMENT = f'i&&"{GUID}"!==e&&this.openUIPlugin(e),t.pluginClose.on'
 BUNDLES = (
@@ -17,7 +22,7 @@ BUNDLES = (
 )
 API_JS = Path("/var/www/onlyoffice/documentserver/web-apps/apps/api/documents/api.js")
 CACHE_CONF = Path("/etc/nginx/includes/ds-cache.conf")
-CACHE_TAG = "imcpanelclosed1"
+CACHE_TAG = "imcpanelclosed2"
 VERSION_PREFIX = "/9.3.1-"
 
 
@@ -27,10 +32,18 @@ def patch_bundle(path: Path) -> str:
     text = path.read_text(encoding="utf-8")
     if REPLACEMENT in text:
         return "present"
-    if NEEDLE not in text:
-        return "missing"
+    updated = text
+    for previous in PREVIOUS_GUIDS:
+        old = f'i&&"{previous}"!==e&&this.openUIPlugin(e),t.pluginClose.on'
+        if old in updated:
+            updated = updated.replace(old, REPLACEMENT, 1)
+            break
+    else:
+        if NEEDLE not in updated:
+            return "missing"
+        updated = updated.replace(NEEDLE, REPLACEMENT, 1)
     path.chmod(0o644)
-    path.write_text(text.replace(NEEDLE, REPLACEMENT, 1), encoding="utf-8")
+    path.write_text(updated, encoding="utf-8")
     compressed = path.with_name(path.name + ".gz")
     if compressed.is_file():
         compressed.chmod(0o644)
