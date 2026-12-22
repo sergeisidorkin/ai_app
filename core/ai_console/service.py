@@ -16,10 +16,12 @@ from core.ai_console.ctl import (
     container_is_ready,
     container_status,
     ensure_container,
+    set_container_internet,
     stop_container,
     sync_mounts,
     touch_container,
 )
+from core.ai_console.mcp import restore_console_mcp
 from core.ai_console.projects import allowed_project_descriptors, projects_digest
 from core.console_models import key_allow_list
 from core.litellm_client import LiteLLMClient, LiteLLMError, litellm_key_alias
@@ -326,6 +328,7 @@ def build_descriptor(user, console: PersonalAiConsole) -> dict:
         "opencode_password": password,
         "litellm_virtual_key": key,
         "projects": allowed_project_descriptors(user),
+        "internet_enabled": bool(console.internet_enabled),
     }
 
 
@@ -355,8 +358,32 @@ def ensure_console_running(user) -> PersonalAiConsole:
     except OpenCodeCtlError as exc:
         raise AiConsoleError("Не удалось запустить персональную консоль ИИ.", status=503) from exc
     remember_mounted_projects(console, descriptor["projects"])
+    apply_console_internet(console)
+    restore_console_mcp(console, force=True)
     touch_console(console, force=True)
     return console
+
+
+def apply_console_internet(console: PersonalAiConsole) -> None:
+    try:
+        set_container_internet(console.user_id, bool(console.internet_enabled))
+    except OpenCodeCtlError:
+        pass
+
+
+def recreate_console_if_running(console: PersonalAiConsole) -> None:
+    try:
+        running = container_is_ready(console.user_id)
+    except OpenCodeCtlError:
+        running = False
+    if not running:
+        apply_console_internet(console)
+        return
+    try:
+        stop_container(console.user_id)
+    except OpenCodeCtlError as exc:
+        raise AiConsoleError("Не удалось обновить сеть персональной консоли ИИ.", status=503) from exc
+    ensure_console_running(console.user)
 
 
 def touch_console(console: PersonalAiConsole, *, force=False) -> None:
@@ -366,6 +393,7 @@ def touch_console(console: PersonalAiConsole, *, force=False) -> None:
         and console.last_active is not None
         and now - console.last_active < TOUCH_THROTTLE
     ):
+        restore_console_mcp(console)
         return
     console.last_active = now
     console.save(update_fields=["last_active", "updated_at"])
@@ -373,6 +401,7 @@ def touch_console(console: PersonalAiConsole, *, force=False) -> None:
         touch_container(console.user_id)
     except OpenCodeCtlError:
         pass
+    restore_console_mcp(console)
 
 
 def issue_handoff_nonce(console: PersonalAiConsole) -> str:

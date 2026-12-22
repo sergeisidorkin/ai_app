@@ -33,6 +33,11 @@ The same page shows LiteLLM spend and container state, and the actions
 stop a container or reissue a virtual key. Changing `monthly_budget_usd`
 updates the LiteLLM key budget. Secrets are not shown.
 
+Each console also has **Выход моделей в интернет**. The default is off
+for every user. When a superuser turns it on, that user's personal
+console models may use webfetch and websearch, and that container may
+reach the internet. Other consoles stay closed. Service DSH is unchanged.
+
 `python manage.py check_ai_console` reports gateway health, container
 state, and spend without printing keys.
 
@@ -48,7 +53,9 @@ virtual key.
 
 After merge to `main`, Deploy:
 
-- runs Django migrations, including `PersonalAiConsole`
+- runs Django migrations, including `PersonalAiConsole` and the
+  per-user internet switch
+- reconnects Nextcloud MCP on personal consoles that are already running
 - copies `nginx-ai.example.conf` to `/opt/opencode/`
 - keeps the existing OpenCode image, sudoers, and idle-reaper install
 

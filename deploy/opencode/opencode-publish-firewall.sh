@@ -11,9 +11,90 @@ IN_CHAIN="OPENCODE-PUB-IN"
 log() { printf '%s\n' "$*" >&2; }
 fail() { log "$*"; exit 1; }
 
-[[ "$(id -u)" -eq 0 ]] || fail "opencode-publish-firewall.sh must run as root"
 command -v iptables >/dev/null 2>&1 || fail "iptables is required"
 command -v docker >/dev/null 2>&1 || fail "docker is required"
+
+valid_user_id() {
+  [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || fail "user_id must be a positive integer"
+}
+
+publish_ip_for_user() {
+  local user_id="$1"
+  docker inspect -f "{{(index .NetworkSettings.Networks \"$PUBLISH_NETWORK\").IPAddress}}" "opencode-u-${user_id}" 2>/dev/null || true
+}
+
+valid_publish_ip() {
+  [[ "${1:-}" =~ ^172\.30\.240\.([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-4])$ ]]
+}
+
+comment_for_user() {
+  printf 'opencode-u-%s-inet\n' "$1"
+}
+
+delete_commented_rules() {
+  local ipt="$1"
+  local table="$2"
+  local chain="$3"
+  local comment="$4"
+  local line
+  while "$ipt" -t "$table" -S "$chain" 2>/dev/null | grep -F -- "$comment" >/dev/null; do
+    line="$("$ipt" -t "$table" -S "$chain" | grep -F -- "$comment" | head -n 1)"
+    [[ -n "$line" ]] || break
+    # shellcheck disable=SC2086
+    "$ipt" -t "$table" ${line/-A/-D} >/dev/null 2>&1 || break
+  done
+}
+
+apply_user_internet() {
+  local user_id="$1"
+  local wanted="$2"
+  local comment ip
+  valid_user_id "$user_id"
+  [[ "$wanted" == "on" || "$wanted" == "off" ]] || fail "internet flag must be on or off"
+  comment="$(comment_for_user "$user_id")"
+  delete_commented_rules iptables filter OPENCODE-PUB-FWD "$comment"
+  delete_commented_rules iptables nat POSTROUTING "$comment"
+  delete_commented_rules ip6tables filter OPENCODE-PUB-FWD "$comment"
+  if [[ "$wanted" != "on" ]]; then
+    return 0
+  fi
+  ip="$(publish_ip_for_user "$user_id")"
+  valid_publish_ip "$ip" || fail "console $user_id has no publish address"
+  # Allow this console to start forwarded connections, then SNAT them.
+  # Other consoles stay on the default DROP. Service DSH is untouched.
+  iptables -I OPENCODE-PUB-FWD 2 -s "$ip" -m comment --comment "$comment" -j RETURN
+  iptables -t nat -I POSTROUTING 1 -s "$ip" -m comment --comment "$comment" -j MASQUERADE
+}
+
+reapply_enabled_consoles() {
+  local runtime user_id flag
+  shopt -s nullglob
+  for runtime in "${OPENCODE_ROOT:-/opt/opencode}"/users/u-*/runtime.env; do
+    user_id="$(basename "$(dirname "$runtime")")"
+    user_id="${user_id#u-}"
+    [[ "$user_id" =~ ^[1-9][0-9]*$ ]] || continue
+    flag=""
+    if [[ -f "$runtime" ]]; then
+      flag="$(awk -F= '$1=="OPENCODE_INTERNET"{print $2}' "$runtime" | tail -n 1)"
+    fi
+    if [[ "$flag" == "1" ]]; then
+      apply_user_internet "$user_id" on || true
+    else
+      apply_user_internet "$user_id" off || true
+    fi
+  done
+}
+
+if [[ "${1:-}" == "apply-user" ]]; then
+  [[ "$(id -u)" -eq 0 ]] || fail "opencode-publish-firewall.sh must run as root"
+  [[ $# -eq 3 ]] || fail "usage: opencode-publish-firewall.sh apply-user <user_id> <on|off>"
+  docker network inspect "$PUBLISH_NETWORK" >/dev/null 2>&1 \
+    || fail "docker network $PUBLISH_NETWORK is missing"
+  apply_user_internet "$2" "$3"
+  exit 0
+fi
+
+[[ "$(id -u)" -eq 0 ]] || fail "opencode-publish-firewall.sh must run as root"
 
 docker network inspect "$PUBLISH_NETWORK" >/dev/null 2>&1 \
   || fail "docker network $PUBLISH_NETWORK is missing"
@@ -67,5 +148,6 @@ install_family() {
 
 install_family iptables
 install_family ip6tables
+reapply_enabled_consoles
 
 log "opencode-publish firewall is active on $PUBLISH_BRIDGE"

@@ -46,6 +46,7 @@ usage:
   opencode-ctl.sh list-drafts <user_id>
   opencode-ctl.sh read-draft <user_id> <name>
   opencode-ctl.sh write-live-context <user_id> <file_key>
+  opencode-ctl.sh set-internet <user_id> <on|off>
 EOF
   exit 2
 }
@@ -144,6 +145,7 @@ print(json.dumps({
     "opencode_password": password,
     "litellm_virtual_key": key,
     "projects": clean,
+    "internet_enabled": bool(data.get("internet_enabled")),
 }, ensure_ascii=False))
 '
 }
@@ -282,6 +284,11 @@ PY
     printf 'PUBLISH_NETWORK=%s\n' "$PUBLISH_NETWORK"
     printf 'IMAGE=%s:%s\n' "$IMAGE_NAME" "$IMAGE_TAG"
     python3 - "$descriptor" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+print("INTERNET=%s" % ("on" if data.get("internet_enabled") else "off"))
+PY
+    python3 - "$descriptor" <<'PY'
 import json, re, sys
 data = json.loads(sys.argv[1])
 for item in data["projects"]:
@@ -336,6 +343,76 @@ PY
     || fail "OpenCode port 127.0.0.1:${port} is not published"
 
   wait_healthy "$port" "$password"
+  apply_user_internet "$user_id"
+}
+
+valid_internet_flag() {
+  [[ "${1:-}" == "on" || "${1:-}" == "off" ]] || fail "internet flag must be on or off"
+}
+
+console_publish_ip() {
+  local name="$1"
+  docker inspect -f "{{(index .NetworkSettings.Networks \"$PUBLISH_NETWORK\").IPAddress}}" "$name" 2>/dev/null || true
+}
+
+apply_user_internet() {
+  local user_id="$1"
+  local dest flag
+  dest="$(user_dir "$user_id")"
+  flag="$(load_runtime_value "$dest/runtime.env" OPENCODE_INTERNET)"
+  if [[ "$DRY_RUN" == "1" || "$LOCAL_MODE" == "1" ]]; then
+    printf 'INTERNET=%s\n' "$([[ "$flag" == "1" ]] && echo on || echo off)"
+    return 0
+  fi
+  if [[ "$flag" == "1" ]]; then
+    bash "$SCRIPT_DIR/opencode-publish-firewall.sh" apply-user "$user_id" on
+  else
+    bash "$SCRIPT_DIR/opencode-publish-firewall.sh" apply-user "$user_id" off
+  fi
+}
+
+cmd_set_internet() {
+  [[ $# -eq 2 ]] || usage
+  valid_user_id "$1"
+  valid_internet_flag "$2"
+  require_root_unless_dry
+  local dest current
+  dest="$(user_dir "$1")"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    printf 'SET_INTERNET=%s:%s\n' "$1" "$2"
+    return 0
+  fi
+  [[ -f "$dest/runtime.env" ]] || return 0
+  current="$(load_runtime_value "$dest/runtime.env" OPENCODE_INTERNET)"
+  if [[ "$2" == "on" && "$current" != "1" ]] || [[ "$2" == "off" && "$current" == "1" ]]; then
+    python3 - "$dest/runtime.env" "$2" <<'PY'
+import os, stat, sys, tempfile
+from pathlib import Path
+path = Path(sys.argv[1])
+wanted = "1" if sys.argv[2] == "on" else "0"
+info = os.lstat(path)
+if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+    raise SystemExit("refusing non-regular runtime.env")
+lines = []
+seen = False
+for raw in path.read_text(encoding="utf-8").splitlines():
+    if raw.startswith("OPENCODE_INTERNET="):
+        lines.append(f"OPENCODE_INTERNET={wanted}")
+        seen = True
+    else:
+        lines.append(raw)
+if not seen:
+    lines.append(f"OPENCODE_INTERNET={wanted}")
+fd, tmp_name = tempfile.mkstemp(prefix=".opencode-", dir=path.parent)
+with os.fdopen(fd, "w", encoding="utf-8") as handle:
+    handle.write("\n".join(lines) + "\n")
+    handle.flush()
+    os.fsync(handle.fileno())
+os.chmod(tmp_name, 0o600, follow_symlinks=False)
+os.replace(tmp_name, path)
+PY
+  fi
+  apply_user_internet "$1"
 }
 
 cmd_ensure() {
@@ -627,5 +704,6 @@ case "$command_name" in
   list-drafts) cmd_list_drafts "$@" ;;
   read-draft) cmd_read_draft "$@" ;;
   write-live-context) cmd_write_live_context "$@" ;;
+  set-internet) cmd_set_internet "$@" ;;
   *) usage ;;
 esac

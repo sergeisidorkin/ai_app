@@ -54,6 +54,11 @@ class PersonalAiConsole(models.Model):
     )
     slot = models.PositiveSmallIntegerField("Слот порта", unique=True)
     enabled = models.BooleanField("Доступ включён", default=False)
+    internet_enabled = models.BooleanField(
+        "Выход моделей в интернет",
+        default=False,
+        help_text="По умолчанию модели персональной консоли не выходят в интернет.",
+    )
     monthly_budget_usd = models.DecimalField(
         "Месячный бюджет, USD",
         max_digits=8,

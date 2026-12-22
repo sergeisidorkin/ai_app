@@ -448,6 +448,11 @@ jobs:
               sudo env REQUIRE_DJANGO_SOCKET=1 bash /opt/nextcloud-mcp/healthcheck.sh
             fi
 
+            echo "== Restore Nextcloud MCP on running personal consoles =="
+            # Running consoles keep their current container. Reconnect MCP when
+            # the connection is missing, including after this Deploy.
+            python -m django restore_console_mcp || echo "Nextcloud MCP restore reported a problem"
+
             echo "== Local HTTPS check =="
             # The host is behind NAT and cannot open its own public address.
             # The public check runs on the GitHub runner, outside that network.
