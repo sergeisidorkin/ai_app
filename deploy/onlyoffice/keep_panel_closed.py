@@ -23,7 +23,7 @@ BUNDLES = (
 )
 API_JS = Path("/var/www/onlyoffice/documentserver/web-apps/apps/api/documents/api.js")
 CACHE_CONF = Path("/etc/nginx/includes/ds-cache.conf")
-CACHE_TAG = "imcpanelclosed2"
+CACHE_TAG = "imcpanelclosed3"
 VERSION_PREFIX = "/9.3.1-"
 
 

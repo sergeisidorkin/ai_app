@@ -169,6 +169,8 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn("PREVIOUS_GUIDS", keeper)
         self.assertIn('!==e&&this.openUIPlugin(e)', keeper)
         self.assertIn("apps/api/documents/api.js", keeper)
+        self.assertIn('CACHE_TAG = "imcpanelclosed3"', keeper)
+        self.assertNotIn('CACHE_TAG = "imcpanelclosed2"', keeper)
         self.assertIn('print("skipped")', keeper)
         self.assertIn("sdkjs-plugins/$OLD_PROJECT_GUID", script)
         self.assertIn('"$guid" == "$OLD_PROJECT_GUID"', script)
