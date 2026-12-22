@@ -55,10 +55,11 @@ install_one() {
 # The Project panel JS changed, so the previous GUID must leave the host and
 # the Document Server. A leftover host copy must not be treated as an extra
 # plugin: otherwise this script reinstalls it and the removal below never runs.
-OLD_PROJECT_GUID='asc.{ADFE07B7-958A-49BC-AED4-23996DFBD36B}'
-OLDER_PROJECT_GUID='asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}'
-OLDEST_PROJECT_GUID='asc.{A91C4E70-2B58-4F16-8D3A-6E0F9C1B7A42}'
-LEGACY_PROJECT_GUID='asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}'
+OLD_PROJECT_GUID='asc.{F2E7AA41-F752-4D36-9835-9D6E241D5E3A}'
+OLDER_PROJECT_GUID='asc.{ADFE07B7-958A-49BC-AED4-23996DFBD36B}'
+OLDEST_PROJECT_GUID='asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}'
+LEGACY_PROJECT_GUID='asc.{A91C4E70-2B58-4F16-8D3A-6E0F9C1B7A42}'
+ANCIENT_PROJECT_GUID='asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}'
 
 shopt -s nullglob
 installed=0
@@ -89,6 +90,9 @@ if [[ -d "$PLUGIN_HOST" ]]; then
     if [[ "$guid" == "$LEGACY_PROJECT_GUID" || "$(basename "$src")" == "$LEGACY_PROJECT_GUID" ]]; then
       continue
     fi
+    if [[ "$guid" == "$ANCIENT_PROJECT_GUID" || "$(basename "$src")" == "$ANCIENT_PROJECT_GUID" ]]; then
+      continue
+    fi
     if [[ "$installed_guids" == *" $guid "* ]]; then
       continue
     fi
@@ -102,18 +106,19 @@ if [[ "$installed" -ne 1 ]]; then
   exit 1
 fi
 
-rm -rf "/opt/onlyoffice/plugins/$OLD_PROJECT_GUID" "/opt/onlyoffice/plugins/$OLDER_PROJECT_GUID" "/opt/onlyoffice/plugins/$OLDEST_PROJECT_GUID" "/opt/onlyoffice/plugins/$LEGACY_PROJECT_GUID"
+rm -rf "/opt/onlyoffice/plugins/$OLD_PROJECT_GUID" "/opt/onlyoffice/plugins/$OLDER_PROJECT_GUID" "/opt/onlyoffice/plugins/$OLDEST_PROJECT_GUID" "/opt/onlyoffice/plugins/$LEGACY_PROJECT_GUID" "/opt/onlyoffice/plugins/$ANCIENT_PROJECT_GUID"
 docker exec "$CONTAINER" rm -rf "/var/www/onlyoffice/documentserver/sdkjs-plugins/$OLD_PROJECT_GUID" || true
 docker exec "$CONTAINER" rm -rf "/var/www/onlyoffice/documentserver/sdkjs-plugins/$OLDER_PROJECT_GUID" || true
 docker exec "$CONTAINER" rm -rf "/var/www/onlyoffice/documentserver/sdkjs-plugins/$OLDEST_PROJECT_GUID" || true
 docker exec "$CONTAINER" rm -rf "/var/www/onlyoffice/documentserver/sdkjs-plugins/$LEGACY_PROJECT_GUID" || true
+docker exec "$CONTAINER" rm -rf "/var/www/onlyoffice/documentserver/sdkjs-plugins/$ANCIENT_PROJECT_GUID" || true
 echo "Removed previous OnlyOffice Project panel $OLD_PROJECT_GUID"
 
 # The community image does not ship the AI tab. The plugin is staged on the host,
 # and the editor shows the tab only when this guid is in autostart.
 AI_GUID='asc.{9DC93CDB-B576-4F0C-B55E-FCC9C48DD007}'
-IMC_GUID='asc.{F2E7AA41-F752-4D36-9835-9D6E241D5E3A}'
-ai_autostart="$(docker exec -i "$CONTAINER" python3 - "$AI_GUID" "$IMC_GUID" "$OLD_PROJECT_GUID" "$OLDER_PROJECT_GUID" "$OLDEST_PROJECT_GUID" "$LEGACY_PROJECT_GUID" <<'PY'
+IMC_GUID='asc.{76BFD3AA-37B7-42A1-86FA-9E498CCE77ED}'
+ai_autostart="$(docker exec -i "$CONTAINER" python3 - "$AI_GUID" "$IMC_GUID" "$OLD_PROJECT_GUID" "$OLDER_PROJECT_GUID" "$OLDEST_PROJECT_GUID" "$LEGACY_PROJECT_GUID" "$ANCIENT_PROJECT_GUID" <<'PY'
 import json
 import sys
 from pathlib import Path

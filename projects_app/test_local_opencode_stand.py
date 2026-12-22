@@ -67,6 +67,7 @@ class LocalOpenCodeStandTests(SimpleTestCase):
         self.assertIn("host.docker.internal:8000", local_compose)
         self.assertNotIn("unix:///run/ai_app/ai_app.sock", local_compose)
         local_office = (ROOT / "scripts" / "dev_onlyoffice_up.sh").read_text(encoding="utf-8")
+        self.assertIn("asc.{76BFD3AA-37B7-42A1-86FA-9E498CCE77ED}", local_office)
         self.assertIn("asc.{F2E7AA41-F752-4D36-9835-9D6E241D5E3A}", local_office)
         self.assertIn("IMC AI autostart", local_office)
         self.assertIn("deploy/onlyoffice/keep_panel_closed.py", local_office)
