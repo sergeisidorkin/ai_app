@@ -8,8 +8,9 @@ import gzip
 import sys
 from pathlib import Path
 
-GUID = "asc.{ADFE07B7-958A-49BC-AED4-23996DFBD36B}"
+GUID = "asc.{F2E7AA41-F752-4D36-9835-9D6E241D5E3A}"
 PREVIOUS_GUIDS = (
+    "asc.{ADFE07B7-958A-49BC-AED4-23996DFBD36B}",
     "asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}",
     "asc.{A91C4E70-2B58-4F16-8D3A-6E0F9C1B7A42}",
     "asc.{7C2E9A14-6B08-4D55-9F31-0A8E5C47D2B1}",
@@ -22,7 +23,7 @@ BUNDLES = (
 )
 API_JS = Path("/var/www/onlyoffice/documentserver/web-apps/apps/api/documents/api.js")
 CACHE_CONF = Path("/etc/nginx/includes/ds-cache.conf")
-CACHE_TAG = "imcpanelclosed2"
+CACHE_TAG = "imcpanelclosed3"
 VERSION_PREFIX = "/9.3.1-"
 
 

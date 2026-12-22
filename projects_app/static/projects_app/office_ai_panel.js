@@ -933,6 +933,8 @@
       };
       setStatus("Документ прочитан, жду модель.");
       return state.context;
+    }).catch(function () {
+      return state.context;
     });
   }
 
