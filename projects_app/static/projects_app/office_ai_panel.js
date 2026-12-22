@@ -808,9 +808,13 @@
   }
 
   function awaitModel() {
-    var pending = state.modelChain || Promise.resolve();
+    // A missing chain means no model switch is in flight. Promise.resolve()
+    // would allocate a new promise on every comparison and recurse forever,
+    // which freezes the editor as soon as a message is sent.
+    var pending = state.modelChain;
+    if (!pending) return Promise.resolve();
     return pending.then(function () {
-      if ((state.modelChain || Promise.resolve()) !== pending) return awaitModel();
+      if (state.modelChain && state.modelChain !== pending) return awaitModel();
       return null;
     });
   }

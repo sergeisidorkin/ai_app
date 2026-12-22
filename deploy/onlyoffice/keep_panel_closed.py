@@ -34,7 +34,10 @@ BUNDLES = (
 PLUGINS_JS = DS_ROOT / "web-apps/apps/common/main/lib/controller/Plugins.js"
 API_JS = DS_ROOT / "web-apps/apps/api/documents/api.js"
 CACHE_CONF = Path(os.environ.get("ONLYOFFICE_CACHE_CONF", "/etc/nginx/includes/ds-cache.conf"))
-CACHE_TAG = "imcpanelclosed4"
+# Bump this tag whenever the skipped plugin GUID changes. Plugins.js is
+# cached as immutable under the current editor version, so a GUID-only
+# update leaves browsers on the previous skip and the panel opens again.
+CACHE_TAG = "imcpanelclosed5"
 VERSION_PREFIX_RE = re.compile(r"const ver = '(/[0-9]+\.[0-9]+\.[0-9]+-)")
 
 

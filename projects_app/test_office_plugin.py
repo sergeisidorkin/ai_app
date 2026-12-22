@@ -93,6 +93,19 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn("reads paragraphs ok", result.stdout)
         self.assertIn("hung command still replies ok", result.stdout)
 
+    def test_send_waits_for_a_model_switch_without_spinning(self):
+        script = ROOT / "projects_app" / "test_office_ai_await_model.js"
+        result = subprocess.run(
+            ["node", str(script)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("idle model chain resolves ok", result.stdout)
+        self.assertIn("pending model chain waits ok", result.stdout)
+        self.assertIn("replaced model chain waits ok", result.stdout)
+
     def test_macro_runs_when_document_server_allows_eval_only_once(self):
         script = ROOT / "projects_app" / "test_office_plugin_macro.js"
         result = subprocess.run(
@@ -189,8 +202,8 @@ class OfficePluginBridgeTests(SimpleTestCase):
         self.assertIn("apps/api/documents/api.js", keeper)
         self.assertIn("apps/common/main/lib/controller/Plugins.js", keeper)
         self.assertIn("isActivated && this.openUIPlugin(guid);", keeper)
-        self.assertIn('CACHE_TAG = "imcpanelclosed4"', keeper)
-        self.assertNotIn('CACHE_TAG = "imcpanelclosed3"', keeper)
+        self.assertIn('CACHE_TAG = "imcpanelclosed5"', keeper)
+        self.assertNotIn('CACHE_TAG = "imcpanelclosed4"', keeper)
         self.assertIn('print("skipped")', keeper)
         self.assertIn("sdkjs-plugins/$OLD_PROJECT_GUID", script)
         self.assertIn('"$guid" == "$OLD_PROJECT_GUID"', script)
