@@ -103,6 +103,54 @@ if ! docker inspect -f '{{json .NetworkSettings.Networks}}' "$CONTAINER" | grep 
   docker network connect --alias litellm opencode-llm "$CONTAINER"
 fi
 
+set_env_value() {
+  local file="$1"
+  local key="$2"
+  local value="$3"
+  [[ -f "$file" ]] || return 0
+  SET_ENV_VALUE="$value" python3 - "$file" "$key" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+key = sys.argv[2]
+value = os.environ.get("SET_ENV_VALUE", "")
+text = path.read_text(encoding="utf-8")
+lines = text.splitlines(keepends=True)
+found = False
+out = []
+for line in lines:
+    raw = line.rstrip("\r\n")
+    ending = line[len(raw):] or "\n"
+    if raw.startswith(f"{key}="):
+        found = True
+        out.append(f"{key}={value}{ending}")
+    else:
+        out.append(line)
+if not found:
+    if text and not text.endswith(("\n", "\r\n")):
+        out.append("\n")
+    out.append(f"{key}={value}\n")
+path.write_text("".join(out), encoding="utf-8")
+PY
+}
+
+# Console containers now talk to this gateway. Django must issue and keep
+# keys against the same loopback URL, including keys already stored from :4000.
+set_env_value "$ROOT/.env.dev" "LITELLM_BASE_URL" "http://127.0.0.1:${HOST_PORT}"
+VENV_PYTHON="$ROOT/.venv/bin/python"
+if [[ ! -x "$VENV_PYTHON" ]]; then
+  VENV_PYTHON="$ROOT/.venv-ci/bin/python"
+fi
+if [[ -x "$VENV_PYTHON" && -f "$ROOT/.env.dev" ]]; then
+  ENV_FILE="$ROOT/.env.dev" DJANGO_ENV=local "$VENV_PYTHON" "$ROOT/manage.py" refresh_local_console_litellm
+else
+  echo "Restart Django after writing LITELLM_BASE_URL=http://127.0.0.1:${HOST_PORT} to .env.dev" >&2
+fi
+
 default_alias="$(tr -d '[:space:]' < "$DATA/openrouter-default.txt")"
 echo "Local OpenRouter gateway is ready on 127.0.0.1:${HOST_PORT}"
 echo "Default corporate-gateway model: ${default_alias}"
+echo "Django LiteLLM URL: http://127.0.0.1:${HOST_PORT}"
+echo "Restart ./scripts/dev_up.sh so Django loads LITELLM_BASE_URL from .env.dev"

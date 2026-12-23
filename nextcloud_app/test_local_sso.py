@@ -59,7 +59,13 @@ class LocalNextcloudStandFilesTests(SimpleTestCase):
         self.assertIn("--mapping-uid=nextcloud_uid", script)
         self.assertIn("allow_insecure_http", script)
         self.assertIn("app:enable local_cloud_sso", script)
+        self.assertIn("config:app:set local_cloud_sso oidc_provider_id", script)
         self.assertNotIn("/opt/nextcloud/", script)
+        controller = (
+            ROOT / "deploy" / "nextcloud" / "local-cloud-sso" / "lib" / "Controller" / "OpenController.php"
+        ).read_text(encoding="utf-8")
+        self.assertIn("oidc_provider_id", controller)
+        self.assertNotIn("'providerId' => 1", controller)
         self.assertIn("Production Nextcloud, compose, and env files stay unchanged.", script)
 
 

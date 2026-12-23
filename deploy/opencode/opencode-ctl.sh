@@ -294,10 +294,13 @@ local_container_reusable() {
   local password="$3"
   local dest="$4"
   local descriptor="$5"
-  local stamp current desired
+  local stamp current desired container_image current_image
   [[ "$LOCAL_MODE" == "1" ]] || return 1
   docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null | grep -qx true || return 1
   docker port "$name" "${CONTAINER_PORT}/tcp" 2>/dev/null | grep -qx "127.0.0.1:${port}" || return 1
+  container_image="$(docker inspect -f '{{.Image}}' "$name" 2>/dev/null || true)"
+  current_image="$(docker image inspect -f '{{.Id}}' "${IMAGE_NAME}:${IMAGE_TAG}" 2>/dev/null || true)"
+  [[ -n "$container_image" && -n "$current_image" && "$container_image" == "$current_image" ]] || return 1
   curl -fsS --max-time 2 -u "opencode:${password}" "http://127.0.0.1:${port}/api/info" >/dev/null 2>&1 || return 1
   stamp=""
   if [[ -f "$dest/.config.sha256" ]]; then

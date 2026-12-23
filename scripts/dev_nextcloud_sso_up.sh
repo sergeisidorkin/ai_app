@@ -131,6 +131,8 @@ PROVIDER_ID="$(
 upsert_env \
   "NEXTCLOUD_OIDC_LOGIN_PATH=/apps/user_oidc/login/${PROVIDER_ID}" \
   "NEXTCLOUD_OIDC_PROVIDER_ID=${PROVIDER_ID}"
+docker exec -u www-data "$NC_CONTAINER" php occ config:app:set local_cloud_sso oidc_provider_id \
+  --value="${PROVIDER_ID}" --type=integer --lazy >/dev/null
 
 echo "Provisioning local staff users into Nextcloud"
 ENV_FILE="$APP_ENV" DJANGO_ENV=local "$VENV_PYTHON" "$ROOT/manage.py" setup_local_nextcloud_sso --sync-users >/dev/null

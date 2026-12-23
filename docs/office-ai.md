@@ -111,6 +111,10 @@ DSH mounts. `settings.local` points Django at repo-local helpers.
    chat catalog through `https://llm-relay-dev.imcmontanai.ru/api/v1`
    onto `corporate-gateway`. Production keeps
    `https://llm-relay.imcmontanai.ru/api/v1`.
+   The same script points Django `LITELLM_BASE_URL` at
+   `http://127.0.0.1:4010` and reissues stored console keys that the
+   new gateway rejects. Restart `./scripts/dev_up.sh` after that so
+   Django loads the local gateway URL.
 3. Start Django with `./scripts/dev_up.sh` so it reads `.env.dev` and
    listens on `0.0.0.0:8000`. Open the app at `http://127.0.0.1:8000`,
    the same host used by the OnlyOffice IMC AI panel.

@@ -22,6 +22,7 @@ from core.ai_console.crypto import decrypt_secret, encrypt_secret
 from core.ai_console.service import (
     AiConsoleError,
     ensure_console_running,
+    refresh_local_console_gateway_keys,
     reissue_console_key,
     restore_console_access,
     sync_console_budget,
@@ -857,3 +858,43 @@ class OpenCodeBrandProxyTests(SimpleTestCase):
                 proc.kill()
             server.shutdown()
             server.server_close()
+
+
+@override_settings(
+    **{**CONSOLE_SETTINGS, "LITELLM_BASE_URL": "http://127.0.0.1:4010"},
+    DEBUG=True,
+    AI_CONSOLE_ALLOW_MASTER_KEY_FALLBACK=True,
+)
+class LocalConsoleLiteLLMRefreshTests(TestCase):
+    def test_refresh_reissues_keys_rejected_by_the_current_gateway(self):
+        user = _staff("console-refresh@example.com")
+        console = _console(user, 4, "password-refresh", key="sk-old-gateway")
+        fake = _FakeLiteLLM()
+        with tempfile.TemporaryDirectory() as raw:
+            runtime = Path(raw) / f"u-{user.pk}" / "runtime.env"
+            runtime.parent.mkdir()
+            runtime.write_text("LITELLM_VIRTUAL_KEY=sk-old-gateway\n", encoding="utf-8")
+            with (
+                override_settings(OFFICE_AI_USERS_ROOT=raw),
+                patch("core.ai_console.service.LiteLLMClient", return_value=fake),
+                patch("core.ai_console.service.local_console_key_accepted", return_value=False),
+                patch("core.ai_console.service.stop_container") as stop_container,
+            ):
+                refreshed = refresh_local_console_gateway_keys()
+            self.assertEqual(refreshed, 1)
+            console.refresh_from_db()
+            self.assertEqual(
+                decrypt_secret(console.litellm_virtual_key_encrypted),
+                "sk-virtual-new-%s" % user.pk,
+            )
+            self.assertEqual(
+                runtime.read_text(encoding="utf-8"),
+                "LITELLM_VIRTUAL_KEY=sk-virtual-new-%s\n" % user.pk,
+            )
+            stop_container.assert_called_once_with(user.pk)
+
+    def test_refresh_command_refuses_a_remote_gateway(self):
+        with override_settings(LITELLM_BASE_URL="https://llm.example.test"):
+            with self.assertRaises(CommandError):
+                call_command("refresh_local_console_litellm")
+

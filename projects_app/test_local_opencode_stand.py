@@ -76,12 +76,17 @@ class LocalOpenCodeStandTests(SimpleTestCase):
         local_openrouter = (ROOT / "scripts" / "dev_openrouter_up.sh").read_text(encoding="utf-8")
         self.assertIn("ai-app-litellm-local", local_openrouter)
         self.assertIn("llm-relay-dev.imcmontanai.ru/api/v1", local_openrouter)
+        self.assertIn("LITELLM_BASE_URL", local_openrouter)
+        self.assertIn("refresh_local_console_litellm", local_openrouter)
+        self.assertIn("http://127.0.0.1:${HOST_PORT}", local_openrouter)
         self.assertNotIn("https://llm-relay.imcmontanai.ru/api/v1", local_openrouter)
         production_template = (ROOT / "deploy" / "opencode" / "opencode.json.template").read_text(
             encoding="utf-8"
         )
         self.assertIn("corporate-gateway/Qwen/Qwen3.5-27B", production_template)
         self.assertIn("local_container_reusable", ctl)
+        self.assertIn("docker image inspect -f '{{.Id}}'", ctl)
+        self.assertIn('"$container_image" == "$current_image"', ctl)
         self.assertIn("wait_for_model", ctl)
         self.assertIn('if [[ "$LOCAL_MODE" == "1" ]]; then', ctl)
         local_office = (ROOT / "scripts" / "dev_onlyoffice_up.sh").read_text(encoding="utf-8")

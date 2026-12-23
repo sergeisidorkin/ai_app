@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import secrets
 from datetime import timedelta
+from pathlib import Path
 
+import requests
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -139,6 +141,63 @@ def _local_master_key_fallback() -> str:
     if not getattr(settings, "AI_CONSOLE_ALLOW_MASTER_KEY_FALLBACK", False):
         return ""
     return str(getattr(settings, "LITELLM_MASTER_KEY", "") or "").strip()
+
+
+def local_console_key_accepted(key: str) -> bool:
+    token = str(key or "").strip()
+    base_url = str(getattr(settings, "LITELLM_BASE_URL", "") or "").rstrip("/")
+    if not token or not base_url:
+        return False
+    try:
+        response = requests.get(
+            f"{base_url}/v1/models",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=float(getattr(settings, "LITELLM_TIMEOUT", 30) or 30),
+        )
+    except requests.RequestException as exc:
+        raise AiConsoleError("LiteLLM недоступен: соединение прервано или истекло время ожидания.", status=503) from exc
+    return response.status_code < 400
+
+
+def _write_local_runtime_key(user_id: int, key: str) -> None:
+    root = str(getattr(settings, "OFFICE_AI_USERS_ROOT", "") or "").strip()
+    if not root:
+        return
+    runtime = Path(root) / f"u-{int(user_id)}" / "runtime.env"
+    if not runtime.is_file() or runtime.is_symlink():
+        return
+    lines = []
+    seen = False
+    for raw in runtime.read_text(encoding="utf-8").splitlines():
+        if raw.startswith("LITELLM_VIRTUAL_KEY="):
+            lines.append(f"LITELLM_VIRTUAL_KEY={key}")
+            seen = True
+        else:
+            lines.append(raw)
+    if not seen:
+        lines.append(f"LITELLM_VIRTUAL_KEY={key}")
+    runtime.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    runtime.chmod(0o600)
+
+
+def refresh_local_console_gateway_keys() -> int:
+    if not getattr(settings, "AI_CONSOLE_ALLOW_MASTER_KEY_FALLBACK", False):
+        raise AiConsoleError("Обновление локальных ключей LiteLLM выключено.", status=403)
+    refreshed = 0
+    for console in PersonalAiConsole.objects.select_related("user").exclude(litellm_virtual_key_encrypted=""):
+        key = _console_key(console)
+        if key and local_console_key_accepted(key):
+            continue
+        _issue_virtual_key(console)
+        console.save(update_fields=["litellm_virtual_key_encrypted", "litellm_key_alias", "updated_at"])
+        new_key = _console_key(console)
+        _write_local_runtime_key(console.user_id, new_key)
+        try:
+            stop_container(console.user_id)
+        except OpenCodeCtlError:
+            pass
+        refreshed += 1
+    return refreshed
 
 
 def provision_console_secrets(console: PersonalAiConsole) -> PersonalAiConsole:
