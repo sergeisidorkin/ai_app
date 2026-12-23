@@ -314,6 +314,25 @@ def parse_sse_data(raw) -> dict[str, Any] | None:
     return event if isinstance(event, dict) else None
 
 
+def session_is_busy(session: dict[str, Any] | None) -> bool:
+    data = session if isinstance(session, dict) else {}
+    times = data.get("time") if isinstance(data.get("time"), dict) else {}
+    try:
+        busy = int(times.get("busy") or 0)
+    except (TypeError, ValueError):
+        busy = 0
+    try:
+        idle = int(times.get("idle") or 0)
+    except (TypeError, ValueError):
+        idle = 0
+    if busy or idle:
+        return busy > idle
+    outcome = str(data.get("outcome") or "").strip().lower()
+    if outcome in {"succeeded", "failed", "interrupted", "cancelled", "canceled", "error"}:
+        return False
+    return True
+
+
 def event_belongs_to_session(event: dict[str, Any], session_id: str) -> bool:
     wanted = str(session_id or "")
     if not wanted:
