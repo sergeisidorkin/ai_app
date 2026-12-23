@@ -113,9 +113,11 @@ NEXTCLOUD_INTERNAL_BASE_URL=http://127.0.0.1:8091
 NEXTCLOUD_PROVISIONING_BASE_URL=http://127.0.0.1:8091
 NEXTCLOUD_PROVISIONING_USERNAME=${admin_user}
 NEXTCLOUD_PROVISIONING_TOKEN=<app-password>
-NEXTCLOUD_SSO_ENABLED=False
 
-Then restart ./scripts/dev_up.sh
+Then configure Cloud SSO and restart Django:
+
+  ./scripts/dev_nextcloud_sso_up.sh
+  ./scripts/dev_up.sh
 EOF
 
 if [[ "$WRITE_ENV" -eq 1 ]]; then
@@ -133,7 +135,6 @@ updates = {
     "NEXTCLOUD_INTERNAL_BASE_URL": "http://127.0.0.1:8091",
     "NEXTCLOUD_PROVISIONING_BASE_URL": "http://127.0.0.1:8091",
     "NEXTCLOUD_PROVISIONING_USERNAME": admin,
-    "NEXTCLOUD_SSO_ENABLED": "False",
 }
 text = Path(path).read_text()
 lines = text.splitlines()

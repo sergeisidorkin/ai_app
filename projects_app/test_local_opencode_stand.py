@@ -66,6 +66,24 @@ class LocalOpenCodeStandTests(SimpleTestCase):
         self.assertIn("projects_app.local_opencode_mount", local_mount)
         self.assertIn("host.docker.internal:8000", local_compose)
         self.assertNotIn("unix:///run/ai_app/ai_app.sock", local_compose)
+        local_opencode = (ROOT / "scripts" / "dev_opencode_up.sh").read_text(encoding="utf-8")
+        self.assertIn(".imc-opencode.sha256", local_opencode)
+        self.assertIn("branding", local_opencode)
+        self.assertIn("docker build -t imc-opencode:2.6.4", local_opencode)
+        self.assertIn("dev_openrouter_up.sh", local_opencode)
+        self.assertIn("llm-relay-dev.imcmontanai.ru/api/v1", local_opencode)
+        self.assertNotIn("https://llm-relay.imcmontanai.ru/api/v1", local_opencode)
+        local_openrouter = (ROOT / "scripts" / "dev_openrouter_up.sh").read_text(encoding="utf-8")
+        self.assertIn("ai-app-litellm-local", local_openrouter)
+        self.assertIn("llm-relay-dev.imcmontanai.ru/api/v1", local_openrouter)
+        self.assertNotIn("https://llm-relay.imcmontanai.ru/api/v1", local_openrouter)
+        production_template = (ROOT / "deploy" / "opencode" / "opencode.json.template").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("corporate-gateway/Qwen/Qwen3.5-27B", production_template)
+        self.assertIn("local_container_reusable", ctl)
+        self.assertIn("wait_for_model", ctl)
+        self.assertIn('if [[ "$LOCAL_MODE" == "1" ]]; then', ctl)
         local_office = (ROOT / "scripts" / "dev_onlyoffice_up.sh").read_text(encoding="utf-8")
         self.assertIn("asc.{76BFD3AA-37B7-42A1-86FA-9E498CCE77ED}", local_office)
         self.assertIn("asc.{F2E7AA41-F752-4D36-9835-9D6E241D5E3A}", local_office)
@@ -344,6 +362,80 @@ upsert_env_value "$3" LITELLM_MASTER_KEY generated-master
             proxy.wait(timeout=5)
             django.shutdown()
             opencode.shutdown()
+
+    def test_local_openrouter_catalog_uses_dev_relay_and_hides_the_key(self):
+        import importlib.util
+        import tempfile
+
+        spec = importlib.util.spec_from_file_location(
+            "local_openrouter_catalog",
+            ROOT / "deploy" / "opencode" / "local_openrouter_catalog.py",
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        self.assertEqual(
+            module.require_dev_relay("https://llm-relay-dev.imcmontanai.ru/api/v1/"),
+            "https://llm-relay-dev.imcmontanai.ru/api/v1",
+        )
+        with self.assertRaises(ValueError):
+            module.require_dev_relay("https://llm-relay.imcmontanai.ru/api/v1")
+        with self.assertRaises(ValueError):
+            module.require_dev_relay("https://openrouter.ai/api/v1")
+
+        aliases = [
+            "openrouter/deepseek/deepseek-chat",
+            "openrouter/qwen/qwen3.5-27b",
+        ]
+        self.assertEqual(module.choose_default(aliases), "openrouter/qwen/qwen3.5-27b")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env.dev").write_text(
+                "\n".join(
+                    [
+                        "OPENROUTER_API_BASE=https://llm-relay-dev.imcmontanai.ru/api/v1",
+                        "OPENROUTER_API_KEY=stand-secret-value",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            def fake_fetch(url, api_key="", timeout=25.0):
+                self.assertEqual(url, "https://llm-relay-dev.imcmontanai.ru/api/v1/models")
+                self.assertEqual(api_key, "stand-secret-value")
+                return {
+                    "data": [
+                        {"id": "qwen/qwen3.5-27b"},
+                        {"id": "deepseek/deepseek-chat"},
+                        {"id": "openai/text-embedding-3-small"},
+                    ]
+                }
+
+            result = module.publish_local_catalog(root, fetch=fake_fetch)
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["default_alias"], "openrouter/qwen/qwen3.5-27b")
+            config = (root / "deploy" / "opencode" / "data" / "litellm-openrouter.yaml").read_text(
+                encoding="utf-8"
+            )
+            inventory = (
+                root / "deploy" / "opencode" / "data" / "openrouter-inventory.json"
+            ).read_text(encoding="utf-8")
+            self.assertIn("openrouter/qwen/qwen3.5-27b", config)
+            self.assertIn("os.environ/OPENROUTER_API_KEY", config)
+            self.assertIn("os.environ/OPENROUTER_API_BASE", config)
+            self.assertNotIn("stand-secret-value", config)
+            self.assertNotIn("stand-secret-value", inventory)
+            self.assertNotIn("openrouter.ai", config)
+            self.assertNotIn("text-embedding-3-small", config)
+
+            (root / ".env.dev").write_text(
+                "OPENROUTER_API_BASE=https://llm-relay-dev.imcmontanai.ru/api/v1\n",
+                encoding="utf-8",
+            )
+            missing = module.publish_local_catalog(root, fetch=fake_fetch)
+            self.assertEqual(missing["reason"], "key missing")
 
 
 def _read_http_response(sock: socket.socket) -> bytes:

@@ -81,12 +81,15 @@ services:
       OVERWRITECLIURL: http://127.0.0.1:8091
       PHP_MEMORY_LIMIT: 512M
       PHP_UPLOAD_LIMIT: 1024M
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - "${ROOT}/html:/var/www/html"
       - "${ROOT}/data:/var/www/html/data"
       - "./apache-mpm-prefork.conf:/etc/apache2/mods-available/mpm_prefork.conf:ro"
       - "./nextcloud-container-healthcheck.php:/usr/local/bin/nextcloud-container-healthcheck.php:ro"
       - "./php-session-locks.ini:/usr/local/etc/php/conf.d/zz-session-locks.ini:ro"
+      - "./local-cloud-sso:/var/www/html/custom_apps/local_cloud_sso:ro"
     pids_limit: 256
     healthcheck:
       test: ["CMD", "php", "/usr/local/bin/nextcloud-container-healthcheck.php"]

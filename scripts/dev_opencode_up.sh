@@ -78,10 +78,33 @@ PY
 fi
 upsert_env_value "$ROOT/.env" "MCP_GUARD_INTERNAL_TOKEN" "$MCP_GUARD_INTERNAL_TOKEN"
 upsert_env_value "$ROOT/.env.dev" "MCP_GUARD_INTERNAL_TOKEN" "$MCP_GUARD_INTERNAL_TOKEN"
+upsert_env_value "$ROOT/.env.dev" "OPENROUTER_API_BASE" "https://llm-relay-dev.imcmontanai.ru/api/v1"
+upsert_env_value "$ROOT/.env.dev" "OPENROUTER_API_KEY" ""
 
 mkdir -p "$DATA/users" "$DATA/project-mounts-ro" "$DATA/skills"
 cp "$SRC/AGENTS.md" "$DATA/AGENTS.md"
-python3 - "$SRC/opencode.json.template" "$DATA/opencode.json.template" "${OPENCODE_LOCAL_MODEL:-local-main}" <<'PY'
+
+LOCAL_MODEL="${OPENCODE_LOCAL_MODEL:-local-main}"
+set +e
+bash "$ROOT/scripts/dev_openrouter_up.sh"
+openrouter_status=$?
+set -e
+if [[ "$openrouter_status" -eq 0 ]]; then
+  if [[ -z "${OPENCODE_LOCAL_MODEL:-}" && -f "$DATA/openrouter-default.txt" ]]; then
+    LOCAL_MODEL="$(tr -d '[:space:]' < "$DATA/openrouter-default.txt")"
+  fi
+elif [[ "$openrouter_status" -eq 3 ]]; then
+  echo "Local OpenRouter key is empty. Put the stand relay bearer in .env.dev as OPENROUTER_API_KEY, then rerun ./scripts/dev_opencode_up.sh"
+  if docker inspect "$LITELLM_CONTAINER" >/dev/null 2>&1; then
+    if ! docker inspect -f '{{json .NetworkSettings.Networks}}' "$LITELLM_CONTAINER" | grep -q 'opencode-llm'; then
+      docker network connect --alias litellm opencode-llm "$LITELLM_CONTAINER"
+    fi
+  fi
+else
+  exit "$openrouter_status"
+fi
+
+python3 - "$SRC/opencode.json.template" "$DATA/opencode.json.template" "$LOCAL_MODEL" <<'PY'
 import json, sys
 from pathlib import Path
 src, dest, model = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
@@ -98,7 +121,13 @@ if ! docker network inspect opencode-publish >/dev/null 2>&1; then
   docker network create opencode-publish >/dev/null
 fi
 
-if docker inspect "$LITELLM_CONTAINER" >/dev/null 2>&1; then
+if [[ "$openrouter_status" -eq 0 ]]; then
+  if docker inspect "$LITELLM_CONTAINER" >/dev/null 2>&1; then
+    if docker inspect -f '{{json .NetworkSettings.Networks}}' "$LITELLM_CONTAINER" | grep -q 'opencode-llm'; then
+      docker network disconnect opencode-llm "$LITELLM_CONTAINER" >/dev/null
+    fi
+  fi
+elif docker inspect "$LITELLM_CONTAINER" >/dev/null 2>&1; then
   if ! docker inspect -f '{{json .NetworkSettings.Networks}}' "$LITELLM_CONTAINER" | grep -q 'opencode-llm'; then
     docker network connect --alias litellm opencode-llm "$LITELLM_CONTAINER"
   fi
@@ -114,9 +143,65 @@ if [[ "$ARCH" == "arm64" || "$ARCH" == "aarch64" ]]; then
   DOCKERFILE="$SRC/Dockerfile.local"
 fi
 
-if ! docker image inspect imc-opencode:2.6.4 >/dev/null 2>&1; then
+# Rebuild when branding or the local image inputs change. Production Deploy
+# does the same from the OpenCode checksum; this script stays local-only.
+image_stamp="$DATA/.imc-opencode.sha256"
+desired_image_sha="$(
+  python3 - "$SRC" "$DOCKERFILE" <<'PY'
+import hashlib
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1])
+dockerfile = Path(sys.argv[2])
+digest = hashlib.sha256()
+for path in (dockerfile, src / "docker-entrypoint.sh", src / "brand-proxy.py"):
+    digest.update(path.name.encode("utf-8"))
+    digest.update(path.read_bytes())
+branding = src / "branding"
+for path in sorted(item for item in branding.rglob("*") if item.is_file()):
+    digest.update(str(path.relative_to(branding)).encode("utf-8"))
+    digest.update(path.read_bytes())
+print(digest.hexdigest())
+PY
+)"
+previous_image_sha=""
+if [[ -f "$image_stamp" ]]; then
+  previous_image_sha="$(tr -d '[:space:]' < "$image_stamp")"
+fi
+if ! docker image inspect imc-opencode:2.6.4 >/dev/null 2>&1 || [[ "$desired_image_sha" != "$previous_image_sha" ]]; then
   echo "Building local imc-opencode:2.6.4"
   docker build -t imc-opencode:2.6.4 -f "$DOCKERFILE" "$SRC"
+  printf '%s\n' "$desired_image_sha" > "$image_stamp"
+fi
+
+if [[ "$openrouter_status" -eq 0 ]]; then
+  python3 - "$DATA" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+data = Path(sys.argv[1])
+template = (data / "opencode.json.template").read_text(encoding="utf-8")
+users = data / "users"
+if users.is_dir():
+    for dest in sorted(users.glob("u-*")):
+        config = dest / "config" / "opencode.json"
+        if not dest.is_dir() or dest.is_symlink():
+            continue
+        config.parent.mkdir(parents=True, exist_ok=True)
+        if config.exists() and (config.is_symlink() or not config.is_file()):
+            config.unlink()
+        config.write_text(template, encoding="utf-8")
+        os.chmod(config, 0o600)
+        try:
+            os.chown(config, 1000, 1000)
+        except PermissionError:
+            pass
+PY
+  for name in $(docker ps --format '{{.Names}}' | grep '^opencode-u-' || true); do
+    docker restart "$name" >/dev/null
+  done
 fi
 
 if ! curl -fsS --max-time 2 http://127.0.0.1:8010/ >/dev/null 2>&1; then
@@ -133,3 +218,7 @@ Start Django with:   ./scripts/dev_up.sh
 Then open:           http://127.0.0.1:8000/ai-console/
 OnlyOffice panel:    open a project docx from local Nextcloud
 EOF
+if [[ "$openrouter_status" -eq 0 ]]; then
+  echo "OpenRouter relay:    https://llm-relay-dev.imcmontanai.ru/api/v1"
+  echo "Default model:       corporate-gateway/${LOCAL_MODEL}"
+fi

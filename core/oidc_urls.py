@@ -1,12 +1,18 @@
+from django.conf import settings
 from django.urls import path, re_path
 
 from oauth2_provider import views as oauth2_views
 
-from .oidc import StaffAwareAuthorizationView
+from .oidc import LocalConnectDiscoveryInfoView, StaffAwareAuthorizationView
 
 
 app_name = "oauth2_provider"
 
+_discovery_view = (
+    LocalConnectDiscoveryInfoView
+    if getattr(settings, "LOCAL_OIDC_DOCKER_DISCOVERY", False)
+    else oauth2_views.ConnectDiscoveryInfoView
+)
 
 urlpatterns = [
     path("authorize/", StaffAwareAuthorizationView.as_view(), name="authorize"),
@@ -15,7 +21,7 @@ urlpatterns = [
     path("introspect/", oauth2_views.IntrospectTokenView.as_view(), name="introspect"),
     re_path(
         r"^\.well-known/openid-configuration/?$",
-        oauth2_views.ConnectDiscoveryInfoView.as_view(),
+        _discovery_view.as_view(),
         name="oidc-connect-discovery-info",
     ),
     path(".well-known/jwks.json", oauth2_views.JwksInfoView.as_view(), name="jwks-info"),

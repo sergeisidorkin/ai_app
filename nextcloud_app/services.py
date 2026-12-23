@@ -4,6 +4,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 from django.conf import settings
 
+from .sso import local_nextcloud_sso_handoff_enabled
+
 
 def build_nextcloud_overview(user) -> dict[str, object]:
     del user
@@ -15,6 +17,8 @@ def build_nextcloud_overview(user) -> dict[str, object]:
     launch_url = nextcloud_base_url
     if nextcloud_base_url and nextcloud_sso_enabled and oidc_login_path:
         launch_url = _build_nextcloud_url(nextcloud_base_url, oidc_login_path)
+        if local_nextcloud_sso_handoff_enabled():
+            launch_url = "/cloud/open/"
 
     return {
         "nextcloud_enabled": bool(nextcloud_base_url),

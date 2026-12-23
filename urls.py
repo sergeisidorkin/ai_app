@@ -20,6 +20,7 @@ from nextcloud_app.mcp_guard_views import (
     onlyoffice_lock_status,
     record_mcp_audit,
 )
+from nextcloud_app.sso_views import local_nextcloud_continue, local_nextcloud_open
 from core.row_order import row_order_save
 from users_app.views import register_view, verify_view, resend_code_view
 
@@ -32,6 +33,8 @@ urlpatterns = [
     path("taskpane.html", TemplateView.as_view(template_name="taskpane.html"), name="taskpane"),
     path("", home_entry, name="home"),
     path("dsh/", dsh_open, name="dsh_open"),
+    path("cloud/open/", local_nextcloud_open, name="local_nextcloud_open"),
+    path("cloud/open/continue/", local_nextcloud_continue, name="local_nextcloud_continue"),
     path("ai-console/", ai_console_entry, name="ai_console_entry"),
     path("ai-console/wake/", ai_console_wake, name="ai_console_wake"),
     path("ai-console/drafts/upload/", ai_console_upload_draft, name="ai_console_upload_draft"),
