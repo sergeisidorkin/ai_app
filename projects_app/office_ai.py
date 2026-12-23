@@ -160,7 +160,8 @@ def stream_turn(turn, client=None):
         yield _terminal_sse(turn)
         return
     session = client or client_for_user(turn.chat.user, ensure=False)
-    if turn.prompt_sent:
+    resumed = bool(turn.prompt_sent)
+    if resumed:
         turn = refresh_turn(turn, client=session)
         if turn.status != OfficeAiTurn.STATUS_RUNNING:
             yield _terminal_sse(turn)
@@ -214,10 +215,30 @@ def stream_turn(turn, client=None):
         if not answer and ended_text:
             answer = ended_text
             yield _sse({"type": "delta", "text": answer})
-        if not answer and terminal == "session.execution.succeeded":
-            answer = session.latest_assistant_text(turn.chat.opencode_session_id)
-            if answer:
-                yield _sse({"type": "delta", "text": answer})
+        if terminal == "session.execution.succeeded":
+            try:
+                latest = session.latest_assistant_text(turn.chat.opencode_session_id)
+            except (OpenCodeClientError, AiConsoleError, OfficeAiError):
+                if resumed:
+                    if answer and not turn.answer:
+                        turn.answer = answer
+                        turn.save(update_fields=["answer", "updated_at"])
+                    yield _sse(
+                        {
+                            "type": "error",
+                            "status": turn.status,
+                            "error": "Поток ответа оборвался.",
+                            "answer": turn.answer or answer,
+                        }
+                    )
+                    return
+                latest = ""
+            if latest:
+                if latest != answer:
+                    yield _sse({"type": "delta", "text": latest, "replace": True})
+                answer = latest
+            elif not answer:
+                answer = turn.answer or ""
         turn.answer = answer
         if terminal == "session.execution.failed":
             turn.status = OfficeAiTurn.STATUS_ERROR
@@ -318,11 +339,14 @@ def refresh_turn(turn, client=None):
         return turn
     answer = turn.answer or ""
     latest = getattr(session, "latest_assistant_text", None)
+    fetched = ""
     if callable(latest):
         try:
-            answer = latest(turn.chat.opencode_session_id) or answer
+            fetched = latest(turn.chat.opencode_session_id) or ""
         except (OpenCodeClientError, AiConsoleError, OfficeAiError):
-            pass
+            return turn
+        if fetched:
+            answer = fetched
     outcome = ""
     if isinstance(snapshot, dict):
         outcome = str(snapshot.get("outcome") or "").strip().lower()

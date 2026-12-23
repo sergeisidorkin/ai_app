@@ -68,6 +68,8 @@ class FakeOpenCode:
         return None
 
     def latest_assistant_text(self, session_id):
+        if getattr(self, "latest_error", False):
+            raise OpenCodeClientError("answer unavailable")
         return self.answer
 
     def interrupt(self, session_id):
@@ -568,6 +570,83 @@ class OfficeAiBridgeTests(TestCase):
             client=client,
         )
         self.assertEqual(retry.status, OfficeAiTurn.STATUS_RUNNING)
+
+    def test_reconnected_stream_keeps_the_full_assistant_answer(self):
+        client = FakeOpenCode(
+            events=[
+                {"type": "session.text.delta", "data": {"sessionID": "ses-1", "delta": "создан."}},
+                {"type": "session.execution.succeeded", "data": {"sessionID": "ses-1"}},
+            ],
+            answer="Файл создан.",
+        )
+        client.busy = True
+        turn = start_turn(
+            self.staff,
+            self.workspace,
+            "d" * 64,
+            "создай файл",
+            "",
+            "",
+            "абзац",
+            client=client,
+        )
+        turn.prompt_sent = True
+        turn.answer = "Файл "
+        turn.save(update_fields=["prompt_sent", "answer", "updated_at"])
+        body = "".join(stream_turn(turn, client=client))
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, OfficeAiTurn.STATUS_DONE)
+        self.assertEqual(turn.answer, "Файл создан.")
+        self.assertIn("Файл создан.", body)
+        self.assertNotIn('"answer": "создан."', body)
+
+    def test_refresh_waits_when_finished_answer_cannot_be_read(self):
+        client = FakeOpenCode(answer="Файл создан.")
+        client.latest_error = True
+        turn = start_turn(
+            self.staff,
+            self.workspace,
+            "e" * 64,
+            "создай файл",
+            "",
+            "",
+            "абзац",
+            client=client,
+        )
+        turn.prompt_sent = True
+        turn.save(update_fields=["prompt_sent", "updated_at"])
+        recovered = refresh_turn(turn, client=client)
+        self.assertEqual(recovered.status, OfficeAiTurn.STATUS_RUNNING)
+        self.assertEqual(recovered.answer, "")
+
+    def test_reconnected_stream_stays_running_when_full_answer_cannot_be_read(self):
+        client = FakeOpenCode(
+            events=[
+                {"type": "session.text.delta", "data": {"sessionID": "ses-1", "delta": "создан."}},
+                {"type": "session.execution.succeeded", "data": {"sessionID": "ses-1"}},
+            ],
+            answer="Файл создан.",
+        )
+        client.busy = True
+        client.latest_error = True
+        turn = start_turn(
+            self.staff,
+            self.workspace,
+            "f" * 64,
+            "создай файл",
+            "",
+            "",
+            "абзац",
+            client=client,
+        )
+        turn.prompt_sent = True
+        turn.answer = "Файл "
+        turn.save(update_fields=["prompt_sent", "answer", "updated_at"])
+        body = "".join(stream_turn(turn, client=client))
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, OfficeAiTurn.STATUS_RUNNING)
+        self.assertEqual(turn.answer, "Файл ")
+        self.assertNotIn('"type": "done"', body)
 
     @patch("projects_app.office_ai.client_for_user")
     @patch("projects_app.office_ai_views.refresh_turn")

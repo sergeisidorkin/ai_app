@@ -975,9 +975,17 @@
     setBusy(false);
   }
 
+  function keepLongerAnswer(text) {
+    var incoming = String(text || "");
+    if (incoming && incoming.length >= String(state.answer || "").length) {
+      state.answer = incoming;
+    }
+  }
+
   function applyTurnSnapshot(payload) {
     if (!payload) return false;
-    if (payload.answer) state.answer = payload.answer;
+    if (payload.status === "done" && payload.answer) state.answer = payload.answer;
+    else keepLongerAnswer(payload.answer);
     if (payload.status === "done") {
       state.ready = true;
       noteReasoningEnd();
@@ -1032,7 +1040,7 @@
               if (!current()) return;
               if (event.type === "delta") {
                 if (state.reasoningStartedAt) noteReasoningEnd();
-                state.answer += event.text || "";
+                state.answer = event.replace ? (event.text || "") : (state.answer + (event.text || ""));
                 schedulePaint();
               }
               if (event.type === "reasoning") {
@@ -1042,7 +1050,7 @@
               }
               if (event.type === "status") setStatus(event.text || "");
               if (event.type === "error") {
-                if (event.answer) state.answer = event.answer;
+                keepLongerAnswer(event.answer);
                 if (event.status && event.status !== "running") applyTurnSnapshot(event);
               }
               if (event.type === "done") applyTurnSnapshot({ status: "done", answer: event.answer || state.answer });
@@ -1135,7 +1143,7 @@
             if (!current()) return;
             if (event.type === "delta") {
               if (state.reasoningStartedAt) noteReasoningEnd();
-              state.answer += event.text || "";
+              state.answer = event.replace ? (event.text || "") : (state.answer + (event.text || ""));
               schedulePaint();
             }
             if (event.type === "reasoning") {
