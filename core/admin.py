@@ -8,6 +8,7 @@ from core.ai_console.service import (
     allocate_slot,
     console_container_snapshot,
     console_spend_snapshot,
+    recreate_console_if_running,
     reissue_console_key,
     restore_console_access,
     stop_console,
@@ -53,13 +54,14 @@ class PersonalAiConsoleAdmin(admin.ModelAdmin):
     list_display = (
         "user",
         "enabled",
+        "internet_enabled",
         "slot",
         "monthly_budget_usd",
         "current_spend",
         "container_state",
         "last_active",
     )
-    list_filter = ("enabled",)
+    list_filter = ("enabled", "internet_enabled")
     search_fields = ("user__username", "user__email", "litellm_key_alias")
     readonly_fields = (
         "slot",
@@ -76,6 +78,7 @@ class PersonalAiConsoleAdmin(admin.ModelAdmin):
     fields = (
         "user",
         "enabled",
+        "internet_enabled",
         "monthly_budget_usd",
         "slot",
         "litellm_key_alias",
@@ -119,12 +122,16 @@ class PersonalAiConsoleAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         previous_budget = None
+        previous_internet = None
         if change and obj.pk:
-            previous_budget = (
+            previous = (
                 PersonalAiConsole.objects.filter(pk=obj.pk)
-                .values_list("monthly_budget_usd", flat=True)
+                .values("monthly_budget_usd", "internet_enabled")
                 .first()
             )
+            if previous:
+                previous_budget = previous["monthly_budget_usd"]
+                previous_internet = previous["internet_enabled"]
         if not change:
             try:
                 obj.slot = allocate_slot()
@@ -140,6 +147,8 @@ class PersonalAiConsoleAdmin(admin.ModelAdmin):
                 and previous_budget != obj.monthly_budget_usd
             ):
                 sync_console_budget(obj)
+            if previous_internet is None or previous_internet != obj.internet_enabled:
+                recreate_console_if_running(obj)
         except AiConsoleError as exc:
             self.message_user(request, str(exc), level=messages.ERROR)
 

@@ -2639,6 +2639,7 @@ class OpenCodeCtlValidationTests(SimpleTestCase):
         self.assertIn("HOST_PORT=4103", result.stdout)
         self.assertIn("NETWORK=opencode-llm", result.stdout)
         self.assertIn("PUBLISH_NETWORK=opencode-publish", result.stdout)
+        self.assertIn("INTERNET=off", result.stdout)
         self.assertIn("BIND=12:/projects/demo etc", result.stdout)
         self.assertNotIn("container-secret", result.stdout)
         self.assertNotIn("sk-virtual-test", result.stdout)
@@ -2785,3 +2786,6 @@ class OpenCodeCtlValidationTests(SimpleTestCase):
             self.assertNotIn("container-secret", result.stdout)
             self.assertNotIn("sk-virtual-test", result.stdout)
             self.assertNotIn("container-secret", victim.read_text(encoding="utf-8"))
+            written = json.loads((config / "opencode.json").read_text(encoding="utf-8"))
+            rules = {(item["action"], item["effect"]) for item in written["permissions"]}
+            self.assertIn(("webfetch", "deny"), rules)

@@ -81,6 +81,7 @@ After merge to `main`, Deploy:
 - checks MCP readiness before gunicorn restart, then recreates the guard
   and requires the live unix socket only after that remount
 - does not write secrets and does not reload nginx
+- reconnects Nextcloud MCP on personal consoles that are already running
 
 Changing `opencode.json.template` also rebuilds `imc-opencode` on the
 next Deploy. Running user containers keep the previous config until they
@@ -125,4 +126,6 @@ Do not paste keys into chat.
 6. Start the stack once if Deploy synced files before the env existed:
    `docker compose --env-file nextcloud-mcp.env up -d --build`.
 7. Each pilot user completes Login Flow v2 once from the console so
-   Nextcloud stores a personal app password.
+   Nextcloud stores a personal app password. After that, Django connects
+   Nextcloud MCP when the console starts and restores the connection if
+   it drops. The user can still run `/mcp` to reconnect by hand.

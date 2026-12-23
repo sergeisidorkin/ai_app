@@ -1,5 +1,6 @@
 import base64
 import importlib.util
+import json
 import socket
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
@@ -48,6 +50,8 @@ CONSOLE_SETTINGS = {
     "AI_CONSOLE_APP_URL": "https://app.example.test",
     "LITELLM_BASE_URL": "http://127.0.0.1:4000",
     "LITELLM_MASTER_KEY": "sk-master-test",
+    "AI_CONSOLE_MCP_RESTORE": False,
+    "AI_CONSOLE_CTL_SCRIPT": "/nonexistent/opencode-ctl-test.sh",
 }
 
 
@@ -370,13 +374,27 @@ class AiConsoleDeployFilesTests(SimpleTestCase):
         self.assertIn('-p "127.0.0.1:${port}:${CONTAINER_PORT}"', ctl)
         self.assertIn('http://127.0.0.1:${port}/api/info', ctl)
         self.assertIn("opencode-publish outbound firewall is missing", ctl)
+        self.assertIn("set-internet", ctl)
+        self.assertIn("OPENCODE_INTERNET", ctl)
         self.assertNotIn('--network "$NETWORK_NAME"', ctl)
         firewall = (self.root / "deploy" / "opencode" / "opencode-publish-firewall.sh").read_text(encoding="utf-8")
         self.assertIn("OPENCODE-PUB-FWD", firewall)
         self.assertIn("RELATED,ESTABLISHED", firewall)
         self.assertIn("-j DROP", firewall)
         self.assertIn("-p tcp --dport 443 -j RETURN", firewall)
+        self.assertIn("apply-user", firewall)
+        self.assertIn("MASQUERADE", firewall)
+        self.assertIn("opencode-u-", firewall)
+        self.assertIn("skipping internet restore for stopped console", firewall)
+        self.assertIn('apply_user_internet "$user_id" off || true', firewall)
+        self.assertNotIn('valid_publish_ip "$ip" || fail "console $user_id has no publish address"', firewall)
         self.assertNotIn("docker network rm opencode-llm", firewall)
+        self.assertNotIn("/opt/dsh", firewall)
+        self.assertIn("clear_user_internet", ctl)
+        stop_fn = ctl[ctl.index("cmd_stop()"):ctl.index("cmd_status()")]
+        self.assertLess(stop_fn.index('clear_user_internet "$1"'), stop_fn.index('docker rm -f "$name"'))
+        start_fn = ctl[ctl.index("start_container()"):ctl.index("valid_internet_flag()")]
+        self.assertLess(start_fn.index('clear_user_internet "$user_id"'), start_fn.index('docker rm -f "$name"'))
         sync = (self.root / "deploy" / "opencode" / "sync-opencode.sh").read_text(encoding="utf-8")
         self.assertIn("opencode-publish-firewall.sh", sync)
 
@@ -521,6 +539,8 @@ class PersonalAiConsoleAdminTests(TestCase):
         self.assertContains(response, "1.25 / 25 USD")
         self.assertContains(response, "running")
         self.assertContains(response, "412")
+        self.assertContains(response, "Выход моделей в интернет")
+        self.assertFalse(self.console.internet_enabled)
         self.assertNotContains(response, "sk-virtual-pilot")
         self.assertNotContains(response, "password-pilot")
         self.assertNotContains(response, "sk-master-test")
@@ -676,8 +696,12 @@ class PersonalAiConsoleAdminTests(TestCase):
 
 
 @override_settings(
-    **CONSOLE_SETTINGS,
-    AI_CONSOLE_CTL_SCRIPT=str(Path(__file__).resolve().parents[1] / "deploy" / "opencode" / "opencode-ctl.sh"),
+    **{
+        **CONSOLE_SETTINGS,
+        "AI_CONSOLE_CTL_SCRIPT": str(
+            Path(__file__).resolve().parents[1] / "deploy" / "opencode" / "opencode-ctl.sh"
+        ),
+    },
 )
 class CheckAiConsoleCommandTests(TestCase):
     def test_reports_spend_and_container_without_secrets(self):
@@ -898,3 +922,270 @@ class LocalConsoleLiteLLMRefreshTests(TestCase):
             with self.assertRaises(CommandError):
                 call_command("refresh_local_console_litellm")
 
+
+class FakeMcpHttp:
+    def __init__(self, status="failed"):
+        self.status = status
+        self.calls = []
+
+    def request(self, method, url, json=None, auth=None, timeout=None):
+        self.calls.append((method, url, json, auth))
+        if method == "GET" and url.endswith("/api/mcp"):
+            body = {
+                "data": [
+                    {
+                        "name": "nextcloud",
+                        "status": {"status": self.status},
+                    }
+                ]
+            }
+            return SimpleNamespace(status_code=200, content=b"{}", json=lambda: body)
+        if method == "POST" and url.endswith("/connect"):
+            self.status = "connected"
+            return SimpleNamespace(status_code=204, content=b"", json=lambda: {})
+        if method == "PUT" and "/api/experimental/mcp/" in url:
+            self.status = "failed"
+            return SimpleNamespace(status_code=204, content=b"", json=lambda: {})
+        return SimpleNamespace(status_code=404, content=b"{}", json=lambda: {})
+
+
+@override_settings(**{**CONSOLE_SETTINGS, "AI_CONSOLE_MCP_RESTORE": True})
+class PersonalAiConsoleMcpRestoreTests(TestCase):
+    def test_restore_connects_when_nextcloud_mcp_is_missing(self):
+        from core.ai_console.mcp import restore_console_mcp
+        from core.opencode_client import OpenCodeClient
+
+        user = _staff("console-mcp@example.com")
+        console = _console(user, 11, "password-mcp")
+        http = FakeMcpHttp(status="failed")
+        client = OpenCodeClient("http://127.0.0.1:4111", "password-mcp", http=http)
+        with patch("core.ai_console.mcp._client_for", return_value=client):
+            status = restore_console_mcp(console, force=True)
+        self.assertEqual(status, "connected")
+        self.assertTrue(any(call[0] == "POST" and call[1].endswith("/connect") for call in http.calls))
+        self.assertTrue(all("password-mcp" not in call[1] for call in http.calls))
+        self.assertTrue(all(call[2] is None or "password-mcp" not in str(call[2]) for call in http.calls))
+
+    def test_restore_adds_server_when_it_is_absent(self):
+        from core.ai_console.mcp import restore_console_mcp
+        from core.opencode_client import OpenCodeClient
+
+        user = _staff("console-mcp-missing@example.com")
+        console = _console(user, 12, "password-mcp-missing")
+        http = FakeMcpHttp(status="")
+        http.status = ""
+
+        def _request(method, url, json=None, auth=None, timeout=None):
+            http.calls.append((method, url, json, auth))
+            if method == "GET" and url.endswith("/api/mcp"):
+                rows = []
+                if http.status:
+                    rows = [{"name": "nextcloud", "status": {"status": http.status}}]
+                body = {"data": rows}
+                return SimpleNamespace(status_code=200, content=b"{}", json=lambda: body)
+            if method == "PUT":
+                http.status = "failed"
+                return SimpleNamespace(status_code=204, content=b"", json=lambda: {})
+            if method == "POST" and url.endswith("/connect"):
+                http.status = "connected"
+                return SimpleNamespace(status_code=204, content=b"", json=lambda: {})
+            return SimpleNamespace(status_code=404, content=b"{}", json=lambda: {})
+
+        http.request = _request
+        client = OpenCodeClient("http://127.0.0.1:4112", "password-mcp-missing", http=http)
+        with patch("core.ai_console.mcp._client_for", return_value=client):
+            status = restore_console_mcp(console, force=True)
+        self.assertEqual(status, "connected")
+        self.assertTrue(any(call[0] == "PUT" for call in http.calls))
+
+    def test_restore_leaves_manual_reconnect_when_login_is_required(self):
+        from core.ai_console.mcp import restore_console_mcp
+        from core.opencode_client import OpenCodeClient
+
+        user = _staff("console-mcp-auth@example.com")
+        console = _console(user, 13, "password-mcp-auth")
+        http = FakeMcpHttp(status="needs_auth")
+
+        def _request(method, url, json=None, auth=None, timeout=None):
+            http.calls.append((method, url, json, auth))
+            if method == "GET" and url.endswith("/api/mcp"):
+                body = {"data": [{"name": "nextcloud", "status": {"status": "needs_auth"}}]}
+                return SimpleNamespace(status_code=200, content=b"{}", json=lambda: body)
+            if method == "POST" and url.endswith("/connect"):
+                return SimpleNamespace(status_code=204, content=b"", json=lambda: {})
+            return SimpleNamespace(status_code=404, content=b"{}", json=lambda: {})
+
+        http.request = _request
+        client = OpenCodeClient("http://127.0.0.1:4113", "password-mcp-auth", http=http)
+        with patch("core.ai_console.mcp._client_for", return_value=client):
+            status = restore_console_mcp(console, force=True)
+        self.assertEqual(status, "needs_auth")
+
+    @patch("core.ai_console.views.issue_handoff_nonce", return_value="nonce")
+    @patch("core.ai_console.views.restore_console_mcp")
+    @patch("core.ai_console.views.apply_console_internet")
+    @patch("core.ai_console.views.container_is_ready", return_value=True)
+    def test_running_console_restores_mcp_without_wake(
+        self, _ready, apply_internet, restore_mcp, _nonce
+    ):
+        user = _staff("console-mcp-running@example.com")
+        console = _console(user, 14, "password-mcp-running")
+        console.mounted_projects_digest = projects_digest(allowed_project_descriptors(user))
+        console.save(update_fields=["mounted_projects_digest"])
+        client = Client()
+        client.force_login(user)
+        response = client.get("/ai-console/")
+        self.assertEqual(response.status_code, 302)
+        restore_mcp.assert_called()
+        apply_internet.assert_called()
+
+
+@override_settings(**CONSOLE_SETTINGS)
+class PersonalAiConsoleInternetAdminTests(TestCase):
+    def setUp(self):
+        self.admin_user = _superuser("console-inet-admin@example.com")
+        self.staff = _staff("console-inet@example.com")
+        self.console = _console(self.staff, 15, "password-inet")
+        self.client = Client()
+        self.client.force_login(self.admin_user)
+        self.fake = _FakeLiteLLM()
+
+    def test_new_console_keeps_internet_closed(self):
+        self.assertFalse(self.console.internet_enabled)
+        self.assertFalse(PersonalAiConsole._meta.get_field("internet_enabled").default)
+
+    def test_admin_can_open_internet_for_one_user(self):
+        with (
+            patch("core.ai_console.service.LiteLLMClient", return_value=self.fake),
+            patch(
+                "core.ai_console.service.container_status",
+                return_value={"state": "stopped", "mem_mb": 0, "uptime_sec": 0},
+            ),
+            patch("core.ai_console.service.container_is_ready", return_value=False),
+            patch("core.ai_console.service.set_container_internet") as set_internet,
+            patch("core.ai_console.service.stop_container"),
+        ):
+            response = self.client.post(
+                f"/admin/core/personalaiconsole/{self.console.pk}/change/",
+                {
+                    "enabled": "on",
+                    "internet_enabled": "on",
+                    "monthly_budget_usd": "25.00",
+                    "_save": "Save",
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        self.console.refresh_from_db()
+        self.assertTrue(self.console.internet_enabled)
+        set_internet.assert_called_with(self.staff.pk, True)
+
+    def test_other_console_stays_closed_when_one_user_is_opened(self):
+        other = _staff("console-inet-other@example.com")
+        other_console = _console(other, 16, "password-inet-other")
+        with (
+            patch("core.ai_console.service.LiteLLMClient", return_value=self.fake),
+            patch(
+                "core.ai_console.service.container_status",
+                return_value={"state": "stopped", "mem_mb": 0, "uptime_sec": 0},
+            ),
+            patch("core.ai_console.service.container_is_ready", return_value=False),
+            patch("core.ai_console.service.set_container_internet"),
+            patch("core.ai_console.service.stop_container"),
+        ):
+            self.client.post(
+                f"/admin/core/personalaiconsole/{self.console.pk}/change/",
+                {
+                    "enabled": "on",
+                    "internet_enabled": "on",
+                    "monthly_budget_usd": "25.00",
+                    "_save": "Save",
+                },
+            )
+        other_console.refresh_from_db()
+        self.assertFalse(other_console.internet_enabled)
+
+
+class PersonalAiConsoleInternetFilesTests(SimpleTestCase):
+    root = Path(__file__).resolve().parents[1]
+
+    def test_user_config_allows_web_tools_only_when_internet_is_on(self):
+        helper = self.root / "deploy" / "opencode" / "write-user-files.py"
+        template = self.root / "deploy" / "opencode" / "opencode.json.template"
+        with tempfile.TemporaryDirectory() as raw:
+            dest = Path(raw) / "users" / "u-7"
+            closed = subprocess.run(
+                [sys.executable, str(helper), "write", str(dest), "3", str(template)],
+                input=json.dumps(
+                    {
+                        "opencode_password": "container-secret",
+                        "litellm_virtual_key": "sk-virtual-test",
+                        "projects": [],
+                    }
+                ),
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(closed.returncode, 0, closed.stderr)
+            closed_cfg = json.loads((dest / "config" / "opencode.json").read_text(encoding="utf-8"))
+            closed_rules = {(item["action"], item["effect"]) for item in closed_cfg["permissions"]}
+            self.assertIn(("webfetch", "deny"), closed_rules)
+            self.assertIn(("websearch", "deny"), closed_rules)
+            self.assertIn("OPENCODE_INTERNET=0", (dest / "runtime.env").read_text(encoding="utf-8"))
+
+            opened = subprocess.run(
+                [sys.executable, str(helper), "write", str(dest), "3", str(template)],
+                input=json.dumps(
+                    {
+                        "opencode_password": "container-secret",
+                        "litellm_virtual_key": "sk-virtual-test",
+                        "projects": [],
+                        "internet_enabled": True,
+                    }
+                ),
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(opened.returncode, 0, opened.stderr)
+            opened_cfg = json.loads((dest / "config" / "opencode.json").read_text(encoding="utf-8"))
+            opened_rules = {(item["action"], item["effect"]) for item in opened_cfg["permissions"]}
+            self.assertIn(("webfetch", "allow"), opened_rules)
+            self.assertIn(("websearch", "allow"), opened_rules)
+            self.assertIn(("shell", "deny"), opened_rules)
+            self.assertIn("OPENCODE_INTERNET=1", (dest / "runtime.env").read_text(encoding="utf-8"))
+            self.assertNotIn("container-secret", opened.stdout)
+            self.assertNotIn("sk-virtual-test", opened.stdout)
+
+    def test_set_internet_dry_run_rejects_bad_flag(self):
+        ctl = self.root / "deploy" / "opencode" / "opencode-ctl.sh"
+        env = {
+            **dict(**{k: v for k, v in __import__("os").environ.items()}),
+            "OPENCODE_CTL_DRY_RUN": "1",
+            "OPENCODE_ROOT": str(self.root / "deploy" / "opencode"),
+        }
+        ok = subprocess.run(
+            ["bash", str(ctl), "set-internet", "7", "on"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn("SET_INTERNET=7:on", ok.stdout)
+        bad = subprocess.run(
+            ["bash", str(ctl), "set-internet", "7", "maybe"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertNotEqual(bad.returncode, 0)
+
+    def test_deploy_restores_mcp_on_running_consoles(self):
+        workflow = (self.root / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+        self.assertIn("restore_console_mcp", workflow)
+        self.assertNotIn("systemctl reload nginx", workflow)
+        dsh = (self.root / "deploy" / "dsh" / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertNotIn("internet_enabled", dsh)
+        self.assertNotIn("OPENCODE_INTERNET", dsh)
