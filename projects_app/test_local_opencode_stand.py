@@ -72,7 +72,7 @@ class LocalOpenCodeStandTests(SimpleTestCase):
         self.assertIn("IMC AI autostart", local_office)
         self.assertIn("deploy/onlyoffice/keep_panel_closed.py", local_office)
         keeper = (ROOT / "deploy" / "onlyoffice" / "keep_panel_closed.py").read_text(encoding="utf-8")
-        self.assertIn('CACHE_TAG = "imcpanelclosed4"', keeper)
+        self.assertIn('CACHE_TAG = "imcpanelclosed5"', keeper)
         self.assertIn("Plugins.js", keeper)
         self.assertIn("asc.{ADFE07B7-958A-49BC-AED4-23996DFBD36B}", local_office)
         self.assertIn("asc.{B7E21C90-4A58-4D3F-8E16-9C0A5F2B7D41}", local_office)

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 KEEPER = ROOT / "deploy" / "onlyoffice" / "keep_panel_closed.py"
 GUID = "asc.{76BFD3AA-37B7-42A1-86FA-9E498CCE77ED}"
 OLD_GUID = "asc.{F2E7AA41-F752-4D36-9835-9D6E241D5E3A}"
-CACHE_TAG = "imcpanelclosed4"
+CACHE_TAG = "imcpanelclosed5"
 
 
 def write_gz(path: Path, text: str) -> None:
