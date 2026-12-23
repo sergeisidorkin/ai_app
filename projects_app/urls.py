@@ -170,6 +170,7 @@ urlpatterns = [
     path("office/ai/models/select/", office_ai_views.office_ai_model_select, name="office_ai_model_select"),
     path("office/ai/turns/", office_ai_views.office_ai_start, name="office_ai_start"),
     path("office/ai/stream/<uuid:turn_id>/", office_ai_views.office_ai_stream, name="office_ai_stream"),
+    path("office/ai/turns/<uuid:turn_id>/", office_ai_views.office_ai_turn, name="office_ai_turn"),
     path(
         "office/ai/turns/<uuid:turn_id>/cancel/",
         office_ai_views.office_ai_cancel,

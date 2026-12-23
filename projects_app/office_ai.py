@@ -31,6 +31,7 @@ from core.opencode_client import (
     event_status_text,
     event_text_delta,
     event_text_ended,
+    session_is_busy,
 )
 from nextcloud_app.mcp_guard import refresh_onlyoffice_open
 from nextcloud_app.models import OnlyOfficeOpenDocument
@@ -142,7 +143,7 @@ def start_turn(
         user=user,
         file_key=file_key,
     )
-    turn = _reserve_running_turn(chat, text, selection, len(live_text))
+    turn = _reserve_running_turn(chat, text, selection, len(live_text), client=session)
     try:
         ensure_office_chat_session(user, workspace, file_key, client=session, chat=chat)
     except (OpenCodeClientError, AiConsoleError, OfficeAiError) as exc:
@@ -159,6 +160,12 @@ def stream_turn(turn, client=None):
         yield _terminal_sse(turn)
         return
     session = client or client_for_user(turn.chat.user, ensure=False)
+    resumed = bool(turn.prompt_sent)
+    if resumed:
+        turn = refresh_turn(turn, client=session)
+        if turn.status != OfficeAiTurn.STATUS_RUNNING:
+            yield _terminal_sse(turn)
+            return
     chunks = []
     terminal = ""
     terminal_error = ""
@@ -208,10 +215,30 @@ def stream_turn(turn, client=None):
         if not answer and ended_text:
             answer = ended_text
             yield _sse({"type": "delta", "text": answer})
-        if not answer and terminal == "session.execution.succeeded":
-            answer = session.latest_assistant_text(turn.chat.opencode_session_id)
-            if answer:
-                yield _sse({"type": "delta", "text": answer})
+        if terminal == "session.execution.succeeded":
+            try:
+                latest = session.latest_assistant_text(turn.chat.opencode_session_id)
+            except (OpenCodeClientError, AiConsoleError, OfficeAiError):
+                if resumed:
+                    if answer and not turn.answer:
+                        turn.answer = answer
+                        turn.save(update_fields=["answer", "updated_at"])
+                    yield _sse(
+                        {
+                            "type": "error",
+                            "status": turn.status,
+                            "error": "Поток ответа оборвался.",
+                            "answer": turn.answer or answer,
+                        }
+                    )
+                    return
+                latest = ""
+            if latest:
+                if latest != answer:
+                    yield _sse({"type": "delta", "text": latest, "replace": True})
+                answer = latest
+            elif not answer:
+                answer = turn.answer or ""
         turn.answer = answer
         if terminal == "session.execution.failed":
             turn.status = OfficeAiTurn.STATUS_ERROR
@@ -226,6 +253,21 @@ def stream_turn(turn, client=None):
             yield _sse({"type": "error", "status": turn.status, "error": turn.error, "answer": turn.answer})
             return
         if terminal != "session.execution.succeeded":
+            turn.answer = answer
+            turn = refresh_turn(turn, client=session)
+            if turn.status != OfficeAiTurn.STATUS_RUNNING:
+                yield _terminal_sse(turn)
+                return
+            if _session_still_busy(session, turn):
+                yield _sse(
+                    {
+                        "type": "error",
+                        "status": turn.status,
+                        "error": "Поток ответа оборвался.",
+                        "answer": turn.answer,
+                    }
+                )
+                return
             turn.status = OfficeAiTurn.STATUS_ERROR
             turn.error = "Поток консоли завершился без успешного ответа."
             turn.save(update_fields=["answer", "status", "error", "updated_at"])
@@ -240,10 +282,88 @@ def stream_turn(turn, client=None):
         turn.answer = "".join(chunks)
         turn.save(update_fields=["answer", "status", "error", "updated_at"])
         yield _sse({"type": "error", "error": turn.error, "answer": turn.answer})
+    except GeneratorExit:
+        _settle_running_turn(turn, session, chunks)
+        raise
     finally:
         close = getattr(stream, "close", None)
         if close:
             close()
+        if turn.status == OfficeAiTurn.STATUS_RUNNING:
+            _settle_running_turn(turn, session, chunks)
+
+
+def _settle_running_turn(turn, session, chunks):
+    if turn.status != OfficeAiTurn.STATUS_RUNNING:
+        return turn
+    if chunks and not turn.answer:
+        turn.answer = "".join(chunks)
+        turn.save(update_fields=["answer", "updated_at"])
+    try:
+        return refresh_turn(turn, client=session)
+    except (OpenCodeClientError, AiConsoleError, OfficeAiError):
+        return turn
+
+
+def _session_still_busy(session, turn) -> bool:
+    getter = getattr(session, "get_session", None)
+    if not callable(getter) or not turn.chat.opencode_session_id:
+        return False
+    try:
+        snapshot = getter(turn.chat.opencode_session_id)
+    except (OpenCodeClientError, AiConsoleError, OfficeAiError, OpenCodeSessionMissing):
+        return False
+    return session_is_busy(snapshot if isinstance(snapshot, dict) else {})
+
+
+def refresh_turn(turn, client=None):
+    """Close a running turn when the personal console session is already idle."""
+    if turn.status != OfficeAiTurn.STATUS_RUNNING:
+        return turn
+    if not turn.prompt_sent:
+        return turn
+    session = client or client_for_user(turn.chat.user, ensure=False)
+    getter = getattr(session, "get_session", None)
+    if not callable(getter) or not turn.chat.opencode_session_id:
+        return turn
+    try:
+        snapshot = getter(turn.chat.opencode_session_id)
+    except OpenCodeSessionMissing:
+        turn.status = OfficeAiTurn.STATUS_ERROR
+        turn.error = "Сессия персональной консоли больше не существует."
+        turn.save(update_fields=["status", "error", "updated_at"])
+        return turn
+    except (OpenCodeClientError, AiConsoleError, OfficeAiError):
+        return turn
+    if session_is_busy(snapshot if isinstance(snapshot, dict) else {}):
+        return turn
+    answer = turn.answer or ""
+    latest = getattr(session, "latest_assistant_text", None)
+    fetched = ""
+    if callable(latest):
+        try:
+            fetched = latest(turn.chat.opencode_session_id) or ""
+        except (OpenCodeClientError, AiConsoleError, OfficeAiError):
+            return turn
+        if fetched:
+            answer = fetched
+    outcome = ""
+    if isinstance(snapshot, dict):
+        outcome = str(snapshot.get("outcome") or "").strip().lower()
+    turn.answer = answer
+    if outcome in {"failed", "error"}:
+        turn.status = OfficeAiTurn.STATUS_ERROR
+        turn.error = turn.error or "Консоль завершила запрос с ошибкой."
+        turn.save(update_fields=["answer", "status", "error", "updated_at"])
+        return turn
+    if outcome in {"interrupted", "cancelled", "canceled"}:
+        turn.status = OfficeAiTurn.STATUS_CANCELLED
+        turn.error = turn.error or "Запрос прерван."
+        turn.save(update_fields=["answer", "status", "error", "updated_at"])
+        return turn
+    turn.status = OfficeAiTurn.STATUS_DONE
+    turn.save(update_fields=["answer", "status", "updated_at"])
+    return turn
 
 
 def cancel_turn(turn, client=None):
@@ -616,7 +736,10 @@ def build_prompt(prompt, selection, preset, file_key, relative):
     return "\n\n".join(parts)
 
 
-def _reserve_running_turn(chat, text, selection, live_chars):
+def _reserve_running_turn(chat, text, selection, live_chars, client=None):
+    running = chat.turns.filter(status=OfficeAiTurn.STATUS_RUNNING).first()
+    if running is not None:
+        refresh_turn(running, client=client)
     try:
         with transaction.atomic():
             OfficeAiChat.objects.select_for_update().get(pk=chat.pk)
@@ -742,6 +865,7 @@ __all__ = [
     "ensure_office_chat_session",
     "office_console_open_url",
     "prepare_office_console",
+    "refresh_turn",
     "start_turn",
     "stream_turn",
     "turn_for_token",

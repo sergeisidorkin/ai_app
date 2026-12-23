@@ -100,11 +100,12 @@
   function api(path, options) {
     var headers = { "Content-Type": "application/json" };
     if (options.token) headers.Authorization = "Bearer " + options.token;
+    var method = options.method || "POST";
     return fetch(path, {
-      method: options.method || "POST",
+      method: method,
       headers: headers,
       credentials: "same-origin",
-      body: options.body ? JSON.stringify(options.body) : undefined
+      body: method === "GET" || !options.body ? undefined : JSON.stringify(options.body)
     }).then(function (response) {
       return response.text().then(function (text) {
         var payload;
@@ -974,6 +975,99 @@
     setBusy(false);
   }
 
+  function keepLongerAnswer(text) {
+    var incoming = String(text || "");
+    if (incoming && incoming.length >= String(state.answer || "").length) {
+      state.answer = incoming;
+    }
+  }
+
+  function applyTurnSnapshot(payload) {
+    if (!payload) return false;
+    if (payload.status === "done" && payload.answer) state.answer = payload.answer;
+    else keepLongerAnswer(payload.answer);
+    if (payload.status === "done") {
+      state.ready = true;
+      noteReasoningEnd();
+      paintAssistant(true);
+      if (!officeMacros(state.answer).length) setStatus("Готово.");
+      return true;
+    }
+    if (payload.status === "error" || payload.status === "cancelled") {
+      noteReasoningEnd();
+      if (state.answer) {
+        paintAssistant(true);
+        setStatus(payload.error || "Ошибка");
+      } else {
+        failTurn(payload.error || "Ошибка");
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function recoverTurn(generation, abort) {
+    function current() { return generation === state.generation; }
+    function poll(attempt) {
+      if (!current() || !state.turnId || !state.documentToken) return Promise.resolve(null);
+      return api("/office/ai/turns/" + state.turnId + "/", {
+        method: "GET",
+        token: state.documentToken
+      }).then(function (payload) {
+        if (!current()) return null;
+        if (payload && payload.ok && applyTurnSnapshot(payload)) {
+          if (!state.ready) return null;
+          return applyDocumentMacros(state.answer, generation);
+        }
+        if (attempt >= 8) {
+          failTurn("Поток ответа оборвался.");
+          noteReasoningEnd();
+          return null;
+        }
+        setStatus("Связь с ответом восстанавливается.");
+        return new Promise(function (resolve) {
+          window.setTimeout(resolve, 1000);
+        }).then(function () {
+          if (!current()) return null;
+          return fetch("/office/ai/stream/" + state.turnId + "/", {
+            method: "GET",
+            headers: { Authorization: "Bearer " + state.documentToken },
+            credentials: "same-origin",
+            signal: abort ? abort.signal : undefined
+          }).then(function (response) {
+            if (!current() || !response.ok) return poll(attempt + 1);
+            return readSse(response, function (event) {
+              if (!current()) return;
+              if (event.type === "delta") {
+                if (state.reasoningStartedAt) noteReasoningEnd();
+                state.answer = event.replace ? (event.text || "") : (state.answer + (event.text || ""));
+                schedulePaint();
+              }
+              if (event.type === "reasoning") {
+                noteReasoningStart();
+                state.reasoning = event.replace ? (event.text || "") : (state.reasoning + (event.text || ""));
+                schedulePaint();
+              }
+              if (event.type === "status") setStatus(event.text || "");
+              if (event.type === "error") {
+                keepLongerAnswer(event.answer);
+                if (event.status && event.status !== "running") applyTurnSnapshot(event);
+              }
+              if (event.type === "done") applyTurnSnapshot({ status: "done", answer: event.answer || state.answer });
+            }).then(function () {
+              if (!current()) return null;
+              if (state.ready) return applyDocumentMacros(state.answer, generation);
+              return poll(attempt + 1);
+            });
+          }).catch(function () {
+            return poll(attempt + 1);
+          });
+        });
+      });
+    }
+    return poll(0);
+  }
+
   function send() {
     if (state.busy) return;
     var prompt = byId("prompt").value.trim();
@@ -1049,7 +1143,7 @@
             if (!current()) return;
             if (event.type === "delta") {
               if (state.reasoningStartedAt) noteReasoningEnd();
-              state.answer += event.text || "";
+              state.answer = event.replace ? (event.text || "") : (state.answer + (event.text || ""));
               schedulePaint();
             }
             if (event.type === "reasoning") {
@@ -1074,13 +1168,20 @@
               }
             }
           }).then(function () {
-            if (!current() || !state.ready) return null;
-            return applyDocumentMacros(state.answer, generation);
+            if (!current()) return null;
+            if (state.ready) return applyDocumentMacros(state.answer, generation);
+            return recoverTurn(generation, abort);
           });
         });
       });
     }).catch(function (err) {
       if (!current() || (err && err.name === "AbortError")) return null;
+      if (state.turnId) {
+        return recoverTurn(generation, abort).catch(function () {
+          failTurn(err.message || "Ошибка");
+          return null;
+        });
+      }
       failTurn(err.message || "Ошибка");
       return null;
     }).then(function () {

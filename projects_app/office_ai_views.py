@@ -23,6 +23,7 @@ from projects_app.office_ai import (
     prepare_office_console,
     office_model_catalog,
     office_select_model,
+    refresh_turn,
     start_turn,
     stream_turn,
     turn_for_token,
@@ -263,6 +264,30 @@ def office_ai_model_select(request):
     except OfficeAiError as exc:
         return _json_error(exc)
     return JsonResponse({"ok": True, **selected})
+
+
+@csrf_exempt
+@require_GET
+def office_ai_turn(request, turn_id):
+    if not office_ai_enabled():
+        return _disabled()
+    try:
+        token = _bearer(request) or (request.GET.get("token") or "")
+        turn = turn_for_token(token, turn_id)
+        user, workspace, file_key = _read_document(token)
+        refresh_onlyoffice_open(user, workspace, file_key)
+        turn = refresh_turn(turn)
+    except OfficeAiError as exc:
+        return _json_error(exc)
+    return JsonResponse(
+        {
+            "ok": True,
+            "turn_id": str(turn.pk),
+            "status": turn.status,
+            "answer": turn.answer,
+            "error": turn.error,
+        }
+    )
 
 
 @csrf_exempt
