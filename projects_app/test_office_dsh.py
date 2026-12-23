@@ -224,6 +224,12 @@ class OfficeDshBridgeTests(TestCase):
             ["https://cloud.example/remote.php/dav/files/owner/Projects/Alpha/09 Итоговый отчет/Новый документ.docx"],
         )
         self.assertEqual(resolved["file_key"], admin["file_key"])
+        personal = resolve_document(
+            self.staff,
+            ["https://cloud.example/remote.php/dav/files/ncstaff-12/Alpha/09 Итоговый отчет/Новый документ.docx"],
+        )
+        self.assertEqual(personal["project_id"], self.project.pk)
+        self.assertEqual(personal["file_key"], admin["file_key"])
 
     def test_onlyoffice_open_url_uses_share_relative_filepath(self):
         url = (
