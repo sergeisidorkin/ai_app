@@ -384,8 +384,16 @@ class AiConsoleDeployFilesTests(SimpleTestCase):
         self.assertIn("apply-user", firewall)
         self.assertIn("MASQUERADE", firewall)
         self.assertIn("opencode-u-", firewall)
+        self.assertIn("skipping internet restore for stopped console", firewall)
+        self.assertIn('apply_user_internet "$user_id" off || true', firewall)
+        self.assertNotIn('valid_publish_ip "$ip" || fail "console $user_id has no publish address"', firewall)
         self.assertNotIn("docker network rm opencode-llm", firewall)
         self.assertNotIn("/opt/dsh", firewall)
+        self.assertIn("clear_user_internet", ctl)
+        stop_fn = ctl[ctl.index("cmd_stop()"):ctl.index("cmd_status()")]
+        self.assertLess(stop_fn.index('clear_user_internet "$1"'), stop_fn.index('docker rm -f "$name"'))
+        start_fn = ctl[ctl.index("start_container()"):ctl.index("valid_internet_flag()")]
+        self.assertLess(start_fn.index('clear_user_internet "$user_id"'), start_fn.index('docker rm -f "$name"'))
         sync = (self.root / "deploy" / "opencode" / "sync-opencode.sh").read_text(encoding="utf-8")
         self.assertIn("opencode-publish-firewall.sh", sync)
 

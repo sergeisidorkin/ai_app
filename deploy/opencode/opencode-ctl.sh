@@ -303,6 +303,7 @@ PY
   require_console_networks
 
   if docker inspect "$name" >/dev/null 2>&1; then
+    clear_user_internet "$user_id"
     docker rm -f "$name" >/dev/null
   fi
 
@@ -369,6 +370,15 @@ apply_user_internet() {
   else
     bash "$SCRIPT_DIR/opencode-publish-firewall.sh" apply-user "$user_id" off
   fi
+}
+
+clear_user_internet() {
+  local user_id="$1"
+  if [[ "$DRY_RUN" == "1" || "$LOCAL_MODE" == "1" ]]; then
+    return 0
+  fi
+  # Drop source-IP allow/SNAT rules before Docker can reuse the address.
+  bash "$SCRIPT_DIR/opencode-publish-firewall.sh" apply-user "$user_id" off
 }
 
 cmd_set_internet() {
@@ -459,6 +469,7 @@ cmd_stop() {
     printf 'STOP=%s\n' "$name"
     return 0
   fi
+  clear_user_internet "$1"
   if docker inspect "$name" >/dev/null 2>&1; then
     docker rm -f "$name" >/dev/null
   fi

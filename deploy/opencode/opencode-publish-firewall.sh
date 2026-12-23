@@ -59,7 +59,10 @@ apply_user_internet() {
     return 0
   fi
   ip="$(publish_ip_for_user "$user_id")"
-  valid_publish_ip "$ip" || fail "console $user_id has no publish address"
+  if ! valid_publish_ip "$ip"; then
+    log "console $user_id has no publish address"
+    return 1
+  fi
   # Allow this console to start forwarded connections, then SNAT them.
   # Other consoles stay on the default DROP. Service DSH is untouched.
   iptables -I OPENCODE-PUB-FWD 2 -s "$ip" -m comment --comment "$comment" -j RETURN
@@ -78,7 +81,14 @@ reapply_enabled_consoles() {
       flag="$(awk -F= '$1=="OPENCODE_INTERNET"{print $2}' "$runtime" | tail -n 1)"
     fi
     if [[ "$flag" == "1" ]]; then
-      apply_user_internet "$user_id" on || true
+      # A reaped console keeps OPENCODE_INTERNET=1 after its container is gone.
+      # Skip that restore and drop leftover source-IP exceptions so a later
+      # console cannot inherit the released address. `fail`/`exit` is not used
+      # here: one missing container must not abort the rest of the loop.
+      if ! apply_user_internet "$user_id" on; then
+        log "skipping internet restore for stopped console $user_id"
+        apply_user_internet "$user_id" off || true
+      fi
     else
       apply_user_internet "$user_id" off || true
     fi
@@ -90,7 +100,9 @@ if [[ "${1:-}" == "apply-user" ]]; then
   [[ $# -eq 3 ]] || fail "usage: opencode-publish-firewall.sh apply-user <user_id> <on|off>"
   docker network inspect "$PUBLISH_NETWORK" >/dev/null 2>&1 \
     || fail "docker network $PUBLISH_NETWORK is missing"
-  apply_user_internet "$2" "$3"
+  if ! apply_user_internet "$2" "$3"; then
+    exit 1
+  fi
   exit 0
 fi
 
