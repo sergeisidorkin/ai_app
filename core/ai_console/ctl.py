@@ -69,6 +69,13 @@ def stop_container(user_id: int) -> None:
     run_ctl(["stop", str(int(user_id))], timeout=30)
 
 
+def set_container_internet(user_id: int, enabled: bool) -> None:
+    run_ctl(
+        ["set-internet", str(int(user_id)), "on" if enabled else "off"],
+        timeout=20,
+    )
+
+
 def container_status(user_id: int) -> dict[str, Any]:
     raw = run_ctl(["status", str(int(user_id))], timeout=15).strip() or "{}"
     try:

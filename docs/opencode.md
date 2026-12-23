@@ -48,6 +48,12 @@ connections into that bridge, allow host TCP 443 for that MCP URL, and
 keep replies for published-port traffic. LiteLLM stays reachable on
 `opencode-llm`.
 Masquerade stays off as extra hardening, not as the isolation control.
+A superuser can open internet for one personal console in Django Admin.
+That exception adds a per-container allow and SNAT rule. Other consoles
+stay closed. `/opt/dsh` is not modified.
+After the container is healthy, Django checks Nextcloud MCP and
+reconnects it when the connection is missing. The manual `/mcp` control
+stays available.
 nginx and `wait_healthy` keep using that loopback port.
 
 ## What Deploy installs

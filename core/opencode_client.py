@@ -71,17 +71,20 @@ class OpenCodeClient:
     def _url(self, path: str) -> str:
         return self.base_url + path
 
-    def _json(self, method: str, path: str, payload=None, timeout=None):
+    def _request(self, method: str, path: str, payload=None, timeout=None):
+        kwargs = {
+            "auth": self._auth(),
+            "timeout": self.timeout if timeout is None else timeout,
+        }
+        if payload is not None:
+            kwargs["json"] = payload
         try:
-            response = self.http.request(
-                method,
-                self._url(path),
-                json=payload,
-                auth=self._auth(),
-                timeout=self.timeout if timeout is None else timeout,
-            )
+            return self.http.request(method, self._url(path), **kwargs)
         except requests.RequestException as exc:
             raise OpenCodeClientError("Персональная консоль OpenCode недоступна.") from exc
+
+    def _json(self, method: str, path: str, payload=None, timeout=None):
+        response = self._request(method, path, payload=payload, timeout=timeout)
         if response.status_code >= 400:
             raise OpenCodeClientError(
                 "Персональная консоль OpenCode вернула ошибку.",
@@ -166,6 +169,45 @@ class OpenCodeClient:
 
     def interrupt(self, session_id: str) -> None:
         self._json("POST", f"/api/session/{session_id}/interrupt", {})
+
+    def list_mcp_servers(self) -> list[dict[str, Any]]:
+        body = self._json("GET", "/api/mcp")
+        rows = body.get("data")
+        if isinstance(rows, list):
+            return [row for row in rows if isinstance(row, dict)]
+        servers = []
+        source = rows if isinstance(rows, dict) else body
+        if not isinstance(source, dict):
+            return []
+        for name, value in source.items():
+            if name in {"location", "data"}:
+                continue
+            if isinstance(value, dict):
+                item = dict(value)
+                item.setdefault("name", name)
+                servers.append(item)
+        return servers
+
+    def mcp_server_status(self, name: str) -> str:
+        wanted = str(name or "").strip()
+        for row in self.list_mcp_servers():
+            if str(row.get("name") or "").strip() != wanted:
+                continue
+            status = row.get("status")
+            if isinstance(status, dict):
+                return str(status.get("status") or "").strip()
+            return str(status or "").strip()
+        return ""
+
+    def add_mcp_server(self, name: str, config: dict[str, Any]) -> None:
+        self._json(
+            "PUT",
+            f"/api/experimental/mcp/{name}",
+            {"config": config},
+        )
+
+    def connect_mcp_server(self, name: str) -> None:
+        self._json("POST", f"/api/experimental/mcp/{name}/connect")
 
     def latest_assistant_text(self, session_id: str) -> str:
         query = urlencode({"type": "assistant", "order": "desc", "limit": "1"})

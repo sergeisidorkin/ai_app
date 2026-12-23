@@ -21,8 +21,10 @@ from django.views.decorators.http import require_GET, require_POST
 from core.ai_console.access import user_can_open_ai_console
 from core.ai_console.crypto import decrypt_secret
 from core.ai_console.ctl import OpenCodeCtlError, container_is_ready, list_drafts, read_draft
+from core.ai_console.mcp import restore_console_mcp
 from core.ai_console.service import (
     AiConsoleError,
+    apply_console_internet,
     console_mounts_are_current,
     consume_handoff_nonce,
     ensure_console_running,
@@ -90,6 +92,8 @@ def ai_console_entry(request):
     except OpenCodeCtlError:
         drafts = []
     if running and console is not None and console_mounts_are_current(request.user, console):
+        apply_console_internet(console)
+        restore_console_mcp(console, force=True)
         return _redirect_with_ticket(request, console, next_path)
     return render(
         request,
