@@ -464,6 +464,12 @@ NEXTCLOUD_PROVISIONING_USERNAME = env("NEXTCLOUD_PROVISIONING_USERNAME", default
 NEXTCLOUD_PROVISIONING_TOKEN = env("NEXTCLOUD_PROVISIONING_TOKEN", default="")
 NEXTCLOUD_OIDC_PROVIDER_ID = env.int("NEXTCLOUD_OIDC_PROVIDER_ID", default=0)
 NEXTCLOUD_OIDC_CLIENT_ID = env("NEXTCLOUD_OIDC_CLIENT_ID", default="").strip()
+# Local stand only: Nextcloud in Docker fetches Django OIDC discovery through
+# host.docker.internal. Production keeps the default discovery document.
+LOCAL_OIDC_DOCKER_DISCOVERY = env.bool("LOCAL_OIDC_DOCKER_DISCOVERY", default=False)
+# Local stand only: Cloud SSO must reuse the Django user who clicked Облако,
+# even when the browser opened the app on localhost and OIDC runs on 127.0.0.1.
+LOCAL_NEXTCLOUD_SSO_HANDOFF = env.bool("LOCAL_NEXTCLOUD_SSO_HANDOFF", default=False)
 NEXTCLOUD_CONNECT_TIMEOUT = env.float("NEXTCLOUD_CONNECT_TIMEOUT", default=3.0)
 NEXTCLOUD_READ_TIMEOUT = env.float("NEXTCLOUD_READ_TIMEOUT", default=60.0)
 NEXTCLOUD_OCS_READ_ATTEMPTS = env.int("NEXTCLOUD_OCS_READ_ATTEMPTS", default=2)

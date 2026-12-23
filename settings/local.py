@@ -31,6 +31,34 @@ if "host.docker.internal" not in ALLOWED_HOSTS:
 if not (AI_CONSOLE_APP_URL or "").strip() or AI_CONSOLE_APP_URL == "https://imcmontanai.ru":
     AI_CONSOLE_APP_URL = "http://127.0.0.1:8000"
 
+# Local Nextcloud SSO talks to Django on the developer machine. Production
+# keeps its own issuer, RSA key, and discovery document.
+LOCAL_OIDC_DOCKER_DISCOVERY = True
+LOCAL_NEXTCLOUD_SSO_HANDOFF = True
+_LOCAL_OIDC_KEY_FILE = BASE_DIR / "deploy" / "nextcloud" / "local-oidc.key"
+if not (OIDC_RSA_PRIVATE_KEY or "").strip() and _LOCAL_OIDC_KEY_FILE.is_file():
+    OIDC_RSA_PRIVATE_KEY = _LOCAL_OIDC_KEY_FILE.read_text().strip()
+_local_oidc_issuer = (OIDC_ISSUER_URL or "").strip()
+# The OnlyOffice Project panel loads Django from http://127.0.0.1:8000.
+# Keep the local issuer on that host so Cloud SSO and the panel share
+# the same session cookie. Production issuer stays in env/prod settings.
+if (
+    (not _local_oidc_issuer)
+    or ("imcmontanai.ru" in _local_oidc_issuer)
+    or _local_oidc_issuer.startswith("http://localhost:")
+    or _local_oidc_issuer.startswith("http://127.0.0.1:")
+):
+    OIDC_ISSUER_URL = "http://127.0.0.1:8000/o"
+OAUTH2_PROVIDER = {
+    **OAUTH2_PROVIDER,
+    "OIDC_ENABLED": bool(OIDC_RSA_PRIVATE_KEY),
+    "OIDC_RSA_PRIVATE_KEY": OIDC_RSA_PRIVATE_KEY,
+    "OIDC_ISS_ENDPOINT": OIDC_ISSUER_URL,
+}
+for _local_origin in ("http://127.0.0.1:8000", "http://localhost:8000"):
+    if _local_origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS = [*CSRF_TRUSTED_ORIGINS, _local_origin]
+
 if not (DSH_BASE_URL or "").strip():
     DSH_BASE_URL = "http://127.0.0.1:3080"
 if not (DSH_LAUNCH_URL_FILE or "").strip():
@@ -73,9 +101,17 @@ if not DSH_SORT_LOCAL_ROOTS:
         str(BASE_DIR / "tmp"),
     )
 REPORT_CHECK_ALLOW_LOCAL_FOLDER = True
-_local_office_origin = "http://127.0.0.1:8092"
-if _local_office_origin not in OFFICE_DSH_PLUGIN_ORIGINS:
-    OFFICE_DSH_PLUGIN_ORIGINS = [*OFFICE_DSH_PLUGIN_ORIGINS, _local_office_origin]
+# Nextcloud embeds OnlyOffice, and the Project panel iframe is inside that
+# editor. CSP frame-ancestors must allow both local origins. Production
+# keeps the cloud/office hostnames from env.
+for _local_plugin_origin in (
+    "http://127.0.0.1:8092",
+    "http://localhost:8092",
+    "http://127.0.0.1:8091",
+    "http://localhost:8091",
+):
+    if _local_plugin_origin not in OFFICE_DSH_PLUGIN_ORIGINS:
+        OFFICE_DSH_PLUGIN_ORIGINS = [*OFFICE_DSH_PLUGIN_ORIGINS, _local_plugin_origin]
 CONTRACT_PROJECT_ALLOW_LOCAL_FOLDER = True
 PROPOSAL_ALLOW_LOCAL_FOLDER = True
 # Кнопка «Создать рабочее пространство» в реестре на локальном полигоне

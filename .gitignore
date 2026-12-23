@@ -29,6 +29,8 @@ deploy/ollama/ollama.env
 deploy/ollama/data/
 deploy/nextcloud/nextcloud.local.env
 deploy/nextcloud/local-data/
+deploy/nextcloud/local-oidc.key
+deploy/nextcloud/local-oidc-client.env
 deploy/onlyoffice/onlyoffice.local.env
 deploy/opencode/data/
 deploy/nextcloud-mcp/nextcloud-mcp.env

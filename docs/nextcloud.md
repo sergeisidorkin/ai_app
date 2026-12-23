@@ -306,6 +306,13 @@ single-instance under systemd, so a slow scan cannot overlap the next run.
 - the Django integration pre-provisions and updates `active staff` users;
 - users who lose staff access are disabled in `Nextcloud`.
 
+The local stand uses the same Cloud SSO path. `./scripts/dev_nextcloud_sso_up.sh`
+creates a loopback Django OIDC client, points local Nextcloud `user_oidc` at
+`host.docker.internal`, and leaves production discovery, compose, and
+`settings.prod` unchanged. Local Cloud clicks go through `/cloud/open/` so the
+Nextcloud login follows the Django user currently open in the app, including
+when the browser uses `localhost` and OIDC authorize runs on `127.0.0.1`.
+
 Stable user mapping for `Nextcloud` should use the dedicated OIDC claim
 `nextcloud_uid`, which is generated from the Django user id as `ncstaff-<pk>`.
 This keeps the `Nextcloud` user identifier stable even if username or email

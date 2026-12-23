@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<info>
+  <id>local_cloud_sso</id>
+  <name>Local Cloud SSO</name>
+  <summary>Local stand helper that logs out the current Nextcloud user before Django SSO.</summary>
+  <description>Used only by the local Nextcloud stand. Production compose does not install this app.</description>
+  <version>0.1.0</version>
+  <licence>agpl</licence>
+  <author>IMC Montan</author>
+  <namespace>LocalCloudSso</namespace>
+  <dependencies>
+    <nextcloud min-version="28" max-version="36"/>
+  </dependencies>
+</info>

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
+from urllib.parse import urlsplit, urlunsplit
+
 from django.conf import settings
-from django.http import HttpResponseForbidden
+from django.http import HttpResponseForbidden, JsonResponse
 
 from oauth2_provider.oauth2_validators import OAuth2Validator
 from oauth2_provider.views import AuthorizationView
+from oauth2_provider.views.oidc import ConnectDiscoveryInfoView
 
 
 class IMCOAuth2Validator(OAuth2Validator):
@@ -50,3 +54,54 @@ class StaffAwareAuthorizationView(AuthorizationView):
             return HttpResponseForbidden("This OIDC client is available only for staff users.")
 
         return super().dispatch(request, *args, **kwargs)
+
+
+class LocalConnectDiscoveryInfoView(ConnectDiscoveryInfoView):
+    """Keep browser OIDC login on the local Django host.
+
+    Nextcloud in Docker fetches discovery through ``host.docker.internal``.
+    Token, JWKS, and userinfo must stay reachable from that container, while
+    the authorization endpoint must stay on the same host as the Django
+    session cookie. Production does not enable this view.
+    """
+
+    docker_fetch_host = "host.docker.internal"
+    server_side_keys = ("token_endpoint", "userinfo_endpoint", "jwks_uri")
+
+    def get(self, request, *args, **kwargs):
+        response = super().get(request, *args, **kwargs)
+        if not getattr(settings, "LOCAL_OIDC_DOCKER_DISCOVERY", False):
+            return response
+        request_host = (request.get_host() or "").split(":")[0].strip().lower()
+        if request_host != self.docker_fetch_host:
+            return response
+        if getattr(response, "status_code", 0) != 200:
+            return response
+
+        payload = json.loads(response.content.decode("utf-8"))
+        docker_origin = _local_oidc_docker_origin(payload)
+        for key in self.server_side_keys:
+            value = payload.get(key)
+            if value:
+                payload[key] = _replace_url_origin(str(value), docker_origin)
+
+        rewritten = JsonResponse(payload)
+        rewritten["Access-Control-Allow-Origin"] = "*"
+        return rewritten
+
+
+def _local_oidc_docker_origin(payload: dict) -> str:
+    for key in ("authorization_endpoint", "issuer", "token_endpoint"):
+        raw = str(payload.get(key) or "").strip()
+        if not raw:
+            continue
+        parsed = urlsplit(raw)
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        return f"http://host.docker.internal:{port}"
+    return "http://host.docker.internal:8000"
+
+
+def _replace_url_origin(url: str, origin: str) -> str:
+    parsed = urlsplit(url)
+    replacement = urlsplit(origin)
+    return urlunsplit((replacement.scheme, replacement.netloc, parsed.path, parsed.query, parsed.fragment))

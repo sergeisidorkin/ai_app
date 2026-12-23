@@ -250,6 +250,82 @@ wait_healthy() {
   fail "OpenCode did not become ready on 127.0.0.1:${port}"
 }
 
+wait_for_model() {
+  local port="$1"
+  local password="$2"
+  local i
+  # Local OpenRouter catalogs are large. /api/info can succeed before discovery finishes.
+  for i in $(seq 1 80); do
+    if curl -fsS --max-time 2 -u "opencode:${password}" "http://127.0.0.1:${port}/api/model/default" \
+      | python3 -c 'import json,sys; data=(json.load(sys.stdin).get("data") or {}); raise SystemExit(0 if data.get("id") else 1)'; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  fail "OpenCode model catalog did not become ready on 127.0.0.1:${port}"
+}
+
+config_digest() {
+  local dest="$1"
+  python3 - "$dest/config/opencode.json" <<'PY'
+import hashlib, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+print(hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "")
+PY
+}
+
+project_binds() {
+  local descriptor="$1"
+  python3 - "$descriptor" <<'PY'
+import json, re, sys
+data = json.loads(sys.argv[1])
+rows = []
+for item in data["projects"]:
+    raw = item.get("name") or item["id"]
+    cleaned = re.sub(r"[\\/\n\r\t]+", " ", raw).strip().replace("..", "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .") or f"project-{item['id']}"
+    rows.append(f"{item['id']}:/projects/{cleaned[:120]}")
+print("\n".join(sorted(rows)))
+PY
+}
+
+local_container_reusable() {
+  local name="$1"
+  local port="$2"
+  local password="$3"
+  local dest="$4"
+  local descriptor="$5"
+  local stamp current desired container_image current_image
+  [[ "$LOCAL_MODE" == "1" ]] || return 1
+  docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null | grep -qx true || return 1
+  docker port "$name" "${CONTAINER_PORT}/tcp" 2>/dev/null | grep -qx "127.0.0.1:${port}" || return 1
+  container_image="$(docker inspect -f '{{.Image}}' "$name" 2>/dev/null || true)"
+  current_image="$(docker image inspect -f '{{.Id}}' "${IMAGE_NAME}:${IMAGE_TAG}" 2>/dev/null || true)"
+  [[ -n "$container_image" && -n "$current_image" && "$container_image" == "$current_image" ]] || return 1
+  curl -fsS --max-time 2 -u "opencode:${password}" "http://127.0.0.1:${port}/api/info" >/dev/null 2>&1 || return 1
+  stamp=""
+  if [[ -f "$dest/.config.sha256" ]]; then
+    stamp="$(tr -d '[:space:]' < "$dest/.config.sha256")"
+  fi
+  current="$(config_digest "$dest")"
+  [[ -n "$current" && "$current" == "$stamp" ]] || return 1
+  desired="$(project_binds "$descriptor")"
+  python3 - "$name" "$desired" <<'PY'
+import json, subprocess, sys
+name, desired = sys.argv[1], sys.argv[2]
+info = json.loads(subprocess.check_output(["docker", "inspect", name], text=True))[0]
+found = []
+for mount in info.get("Mounts") or []:
+    dest = str(mount.get("Destination") or "")
+    if dest.startswith("/projects/"):
+        source = str(mount.get("Source") or "")
+        project_id = source.rstrip("/").rsplit("/", 1)[-1]
+        found.append(f"{project_id}:{dest}")
+raise SystemExit(0 if "\n".join(sorted(found)) == desired else 1)
+PY
+}
+
 start_container() {
   local user_id="$1"
   local slot="$2"
@@ -302,6 +378,13 @@ PY
 
   require_console_networks
 
+  if local_container_reusable "$name" "$port" "$password" "$dest" "$descriptor"; then
+    wait_healthy "$port" "$password"
+    wait_for_model "$port" "$password"
+    apply_user_internet "$user_id"
+    return 0
+  fi
+
   if docker inspect "$name" >/dev/null 2>&1; then
     clear_user_internet "$user_id"
     docker rm -f "$name" >/dev/null
@@ -344,6 +427,10 @@ PY
     || fail "OpenCode port 127.0.0.1:${port} is not published"
 
   wait_healthy "$port" "$password"
+  if [[ "$LOCAL_MODE" == "1" ]]; then
+    wait_for_model "$port" "$password"
+    config_digest "$dest" > "$dest/.config.sha256"
+  fi
   apply_user_internet "$user_id"
 }
 
