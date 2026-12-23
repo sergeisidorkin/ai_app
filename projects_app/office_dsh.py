@@ -462,6 +462,10 @@ def _share_relative_path(text):
             path = _share_relative_path(candidate)
             if path:
                 return path
+    dav_marker = "/remote.php/dav/files/"
+    if dav_marker in value:
+        rest = value.split(dav_marker, 1)[1]
+        value = "/" + rest.split("/", 1)[1] if "/" in rest else ""
     if not value or value.startswith("/f/") or value.startswith("/apps/") or value.startswith("/remote.php/"):
         return ""
     if not value.startswith("/"):
