@@ -90,6 +90,12 @@ visible in the container as `/home/opencode/live-context/<file_key>.md`.
 Personal consoles keep read-only project mounts. Writes go through
 Nextcloud MCP. `/opt/dsh` mounts are not changed.
 
+A new `.docx` is created only with `nc_webdav_create_docx`. The guard
+builds the Word file from `text` or from `blocks` with paragraphs,
+headings and tables, then writes it with the user's Nextcloud token.
+`nc_webdav_write_file` refuses a `.docx` path. Pictures and charts in a
+new file are not in this first create step.
+
 ## What Deploy installs
 
 After merge to `main`, Deploy runs migrations, copies OpenCode host

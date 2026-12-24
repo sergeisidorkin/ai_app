@@ -8,9 +8,12 @@ to .docx contents and writes the document back with the caller's token.
 from __future__ import annotations
 
 import base64
+import importlib.util
 import io
 import json
+import sys
 import zipfile
+from pathlib import Path
 from xml.etree import ElementTree
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -34,6 +37,16 @@ READ_FILE_DESCRIPTION = (
     "file id, or a /f/<id> share link. For .docx Word documents the default "
     "reply is the visible paragraph text, plus the etag for a later edit. "
     "Use parse_document=raw only when the raw file bytes are required."
+)
+WRITE_FILE_DESCRIPTION = (
+    "Write a plain text or binary file in Nextcloud. Do not use this tool "
+    "to create or overwrite a .docx Word document. Create a new .docx with "
+    "nc_webdav_create_docx and change an existing .docx with nc_webdav_edit_file."
+)
+DOCX_WRITE_DENIED_MESSAGE = (
+    "Нельзя записывать .docx через nc_webdav_write_file. "
+    "Новый документ создайте через nc_webdav_create_docx, "
+    "существующий измените через nc_webdav_edit_file."
 )
 
 ElementTree.register_namespace("w", W_NS)
@@ -108,14 +121,31 @@ def rewrite_tools_list(rpc):
     tools = result.get("tools")
     if not isinstance(tools, list):
         return rpc
+    names = set()
     for tool in tools:
         if not isinstance(tool, dict):
             continue
+        names.add(tool.get("name"))
         if tool.get("name") == "nc_webdav_edit_file":
             tool["description"] = EDIT_FILE_DESCRIPTION
         elif tool.get("name") == "nc_webdav_read_file":
             tool["description"] = READ_FILE_DESCRIPTION
+        elif tool.get("name") == "nc_webdav_write_file":
+            tool["description"] = WRITE_FILE_DESCRIPTION
+    if "nc_webdav_create_docx" not in names:
+        tools.append(dict(_create_docx_tool()))
     return rpc
+
+
+def _create_docx_tool() -> dict:
+    module = sys.modules.get("office_create")
+    if module is None:
+        path = Path(__file__).resolve().parent / "office_create.py"
+        spec = importlib.util.spec_from_file_location("office_create", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+    return module.CREATE_DOCX_TOOL
 
 
 def _paragraph_text(paragraph) -> str:

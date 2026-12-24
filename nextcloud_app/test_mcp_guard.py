@@ -79,6 +79,12 @@ class NextcloudMcpGuardDjangoTests(TestCase):
         self.assertEqual(row.tool_name, "nc_webdav_write_file")
         self.assertEqual(row.user_id, self.user.pk)
         self.assertEqual(row.workspace_id, self.workspace.pk)
+        blocked_create = evaluate_mutating_call(
+            "nc_webdav_create_docx",
+            {"path": "Projects/MCP/Reports/open.docx"},
+        )
+        self.assertFalse(blocked_create["allowed"])
+        self.assertEqual(blocked_create["status"], "blocked_open_in_onlyoffice")
 
     @override_settings(MCP_GUARD_INTERNAL_TOKEN=GUARD_TOKEN)
     def test_closed_file_write_is_allowed_and_audited(self):
@@ -241,6 +247,39 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
         self.assertIn("file id", rewritten["result"]["tools"][0]["description"])
         self.assertIn("file id", rewritten["result"]["tools"][1]["description"])
         self.assertIn("visible paragraph text", rewritten["result"]["tools"][1]["description"])
+        created = [tool for tool in rewritten["result"]["tools"] if tool.get("name") == "nc_webdav_create_docx"]
+        self.assertEqual(len(created), 1)
+        self.assertIn("blocks", created[0]["description"])
+
+    def test_create_docx_builds_paragraphs_heading_and_table(self):
+        create_path = REPO_ROOT / "deploy" / "nextcloud-mcp" / "guard" / "office_create.py"
+        spec = importlib.util.spec_from_file_location("nextcloud_mcp_guard_office_create", create_path)
+        create = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(create)
+        office_path = REPO_ROOT / "deploy" / "nextcloud-mcp" / "guard" / "office_edit.py"
+        office_spec = importlib.util.spec_from_file_location("nextcloud_mcp_guard_office_edit_create", office_path)
+        office = importlib.util.module_from_spec(office_spec)
+        office_spec.loader.exec_module(office)
+        simple = create.build_docx(create.blocks_from_arguments({"text": "Тест"}))
+        self.assertEqual(office.extract_docx_text(simple), "Тест")
+        document = create.build_docx(
+            create.blocks_from_arguments(
+                {
+                    "blocks": [
+                        {"type": "heading", "level": 1, "text": "Отчёт"},
+                        {"type": "paragraph", "text": "Первый абзац"},
+                        {"type": "table", "rows": [["Показатель", "Значение"], ["Запас", "12"]]},
+                    ]
+                }
+            )
+        )
+        extracted = office.extract_docx_text(document)
+        self.assertIn("Отчёт", extracted)
+        self.assertIn("Первый абзац", extracted)
+        self.assertIn("Запас", extracted)
+        self.assertIn("12", extracted)
+        with self.assertRaises(ValueError):
+            create.blocks_from_arguments({"text": "Тест", "blocks": [{"type": "paragraph", "text": "x"}]})
 
     def test_guard_tool_results_include_result_type(self):
         guard = _load_guard_app()
@@ -678,6 +717,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertIn(("nextcloud_nc_webdav_list_directory", "allow"), rules)
         self.assertIn(("nextcloud_nc_webdav_write_file", "ask"), rules)
         self.assertIn(("nextcloud_nc_webdav_edit_file", "ask"), rules)
+        self.assertIn(("nextcloud_nc_webdav_create_docx", "ask"), rules)
         self.assertIn(("nextcloud_nc_webdav_move_resource", "ask"), rules)
         self.assertIn(("nextcloud_nc_webdav_delete*", "deny"), rules)
         self.assertNotIn(("nextcloud_nc_webdav_delete_resource", "allow"), rules)
@@ -701,6 +741,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertIn(".docx", agents)
         self.assertIn("номер файла", agents)
         self.assertIn("nc_webdav_write_file", agents)
+        self.assertIn("nextcloud_nc_webdav_create_docx", agents)
         self.assertIn("/f/76394", agents)
         self.assertIn("id файла", agents)
 
@@ -748,6 +789,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
                 "py_compile",
                 str(self.root / "deploy" / "nextcloud-mcp" / "guard" / "app.py"),
                 str(self.root / "deploy" / "nextcloud-mcp" / "guard" / "office_edit.py"),
+                str(self.root / "deploy" / "nextcloud-mcp" / "guard" / "office_create.py"),
             ],
             check=False,
             capture_output=True,
@@ -777,6 +819,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
             self.assertEqual(token_db.read_text(encoding="utf-8"), "db\n")
             self.assertTrue((dest / "guard" / "app.py").is_file())
             self.assertTrue((dest / "guard" / "office_edit.py").is_file())
+            self.assertTrue((dest / "guard" / "office_create.py").is_file())
             second = subprocess.run(
                 ["bash", str(script), str(self.root), str(dest)],
                 check=True,

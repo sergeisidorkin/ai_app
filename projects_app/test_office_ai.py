@@ -211,6 +211,7 @@ class OfficeAiBridgeTests(TestCase):
         self.assertIn("Api.CreateTable", client.prompts[0][1])
         self.assertIn("Api.CreateChart", client.prompts[0][1])
         self.assertIn("нельзя перезаписывать на диске", client.prompts[0][1])
+        self.assertIn("nextcloud_nc_webdav_create_docx", client.prompts[0][1])
         self.assertIn("рецензирование от имени IMC Montan AI", client.prompts[0][1])
 
     def test_stream_emits_sse_deltas(self):

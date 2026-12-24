@@ -22,16 +22,17 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 
-def _load_office_edit():
-    path = Path(__file__).resolve().parent / "office_edit.py"
-    spec = importlib.util.spec_from_file_location("nextcloud_mcp_guard_office_edit", path)
+def _load_guard_module(filename: str, module_name: str):
+    path = Path(__file__).resolve().parent / filename
+    spec = importlib.util.spec_from_file_location(module_name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
 
-office_edit = _load_office_edit()
+office_edit = _load_guard_module("office_edit.py", "nextcloud_mcp_guard_office_edit")
+office_create = _load_guard_module("office_create.py", "office_create")
 
 LISTEN_HOST = os.environ.get("MCP_GUARD_LISTEN_HOST", "0.0.0.0")
 LISTEN_PORT = int(os.environ.get("MCP_GUARD_LISTEN_PORT", "4050"))
@@ -50,7 +51,9 @@ LOCK_CHECK_FAILED_MESSAGE = (
 )
 FILE_ID_NOT_FOUND_MESSAGE = "Файл с этим id не найден в доступных папках Nextcloud."
 PATH_ARGUMENT_KEYS = ("path", "source_path", "destination_path", "scope")
-CREATE_PATH_TOOLS = frozenset({"nc_webdav_create_directory", "nc_webdav_write_file"})
+CREATE_PATH_TOOLS = frozenset(
+    {"nc_webdav_create_directory", "nc_webdav_write_file", "nc_webdav_create_docx"}
+)
 DESTINATION_PATH_TOOLS = frozenset({"nc_webdav_move_resource", "nc_webdav_copy_resource"})
 FILE_ID_REF = re.compile(
     r"^(?:https?://[^/\s]+)?/?(?:index\.php/)?f/(\d+)/?$"
@@ -82,6 +85,7 @@ MUTATING_TOOLS = frozenset(
     {
         "nc_webdav_write_file",
         "nc_webdav_edit_file",
+        "nc_webdav_create_docx",
         "nc_webdav_create_directory",
         "nc_webdav_delete_resource",
         "nc_webdav_move_resource",
@@ -486,6 +490,91 @@ def handle_docx_read(handler: BaseHTTPRequestHandler, payload: dict) -> None:
         send_json(handler, blocked_rpc_response(payload.get("id"), str(exc)))
 
 
+def _upstream_file_exists(handler: BaseHTTPRequestHandler, payload: dict, path: str) -> bool:
+    try:
+        read_rpc = call_upstream_rpc(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": "guard-docx-exists",
+                "method": "tools/call",
+                "params": tool_params_from_rpc(
+                    payload,
+                    "nc_webdav_read_file",
+                    {"path": path, "parse_document": "raw"},
+                ),
+            },
+        )
+        office_edit.tool_result_payload(read_rpc)
+        return True
+    except Exception as exc:
+        message = str(exc).lower()
+        missing = (
+            "not found",
+            "does not exist",
+            "no such file",
+            "не найден",
+            "не существует",
+            "404",
+        )
+        if any(token in message for token in missing):
+            return False
+        raise
+
+
+def handle_docx_create(handler: BaseHTTPRequestHandler, payload: dict) -> None:
+    arguments = tool_arguments_from_rpc(payload)
+    path = str(arguments.get("path") or "")
+    try:
+        if not office_edit.is_docx_path(path):
+            raise ValueError("path must end with .docx")
+        blocks = office_create.blocks_from_arguments(arguments)
+        document = office_create.build_docx(blocks)
+        if _upstream_file_exists(handler, payload, path):
+            raise ValueError("Файл уже существует; создайте документ под новым именем.")
+        write_rpc = call_upstream_rpc(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": "guard-docx-create",
+                "method": "tools/call",
+                "params": tool_params_from_rpc(
+                    payload,
+                    "nc_webdav_write_file",
+                    {
+                        "path": path,
+                        "content": office_edit.encode_docx(document),
+                        "content_type": office_edit.DOCX_CONTENT_TYPE,
+                    },
+                ),
+            },
+        )
+        written = office_edit.tool_result_payload(write_rpc)
+        result = {
+            "path": path,
+            "etag": written.get("etag"),
+            "size": written.get("size") or len(document),
+            "blocks": len(blocks),
+            "success": True,
+        }
+        record_audit("nc_webdav_create_docx", "allowed", path, "docx created")
+        send_json(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": payload.get("id"),
+                "result": tool_call_result(
+                    [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
+                    is_error=False,
+                    structured=result,
+                ),
+            },
+        )
+    except Exception as exc:
+        record_audit("nc_webdav_create_docx", "error", path, str(exc))
+        send_json(handler, blocked_rpc_response(payload.get("id"), str(exc)))
+
+
 def handle_docx_edit(handler: BaseHTTPRequestHandler, payload: dict) -> None:
     arguments = tool_arguments_from_rpc(payload)
     path = str(arguments.get("path") or "")
@@ -703,6 +792,13 @@ class GuardHandler(BaseHTTPRequestHandler):
                 return
         if tool_name == "nc_webdav_edit_file" and office_edit.is_docx_path(path):
             handle_docx_edit(self, payload)
+            return
+        if tool_name == "nc_webdav_create_docx":
+            handle_docx_create(self, payload)
+            return
+        if tool_name == "nc_webdav_write_file" and office_edit.is_docx_path(path):
+            record_audit(tool_name, "denied_policy", path, office_edit.DOCX_WRITE_DENIED_MESSAGE)
+            send_json(self, blocked_rpc_response(payload.get("id"), office_edit.DOCX_WRITE_DENIED_MESSAGE))
             return
         proxy_upstream(self, body)
 
