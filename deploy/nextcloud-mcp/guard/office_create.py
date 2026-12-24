@@ -8,6 +8,7 @@ and writes it with the caller's Nextcloud token.
 from __future__ import annotations
 
 import io
+import re
 import zipfile
 from xml.etree import ElementTree
 
@@ -162,9 +163,56 @@ def build_docx(blocks: list[dict]) -> bytes:
 
 
 def append_docx(document: bytes, blocks: list[dict]) -> bytes:
-    package = _load_package(document)
-    _append_blocks(package, blocks)
-    return _package_bytes(package)
+    source = zipfile.ZipFile(io.BytesIO(document))
+    try:
+        xml = source.read("word/document.xml").decode("utf-8")
+    except KeyError as exc:
+        source.close()
+        raise ValueError("docx is missing word/document.xml") from exc
+    parts = {name: source.read(name) for name in source.namelist() if not name.endswith("/")}
+    source.close()
+    rels_name = "word/_rels/document.xml.rels"
+    rels_xml = parts.get(rels_name, b"").decode("utf-8")
+    original_rels = _parse_relationships(rels_xml)
+    package = {
+        "parts": parts,
+        "rels": list(original_rels),
+        "defaults": {},
+        "overrides": {},
+        "next_rid": _next_relationship_id(original_rels),
+        "next_docpr": _next_docpr_from_xml(xml),
+    }
+    if "word/styles.xml" not in parts:
+        parts["word/styles.xml"] = STYLES.encode("utf-8")
+        package["overrides"]["/word/styles.xml"] = (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"
+        )
+        if not any(item["target"] == "styles.xml" for item in package["rels"]):
+            package["rels"].append(
+                {
+                    "id": f"rId{package['next_rid']}",
+                    "type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles",
+                    "target": "styles.xml",
+                }
+            )
+            package["next_rid"] += 1
+    fragments = _block_fragments(package, blocks)
+    xml = _ensure_document_namespaces(xml, fragments)
+    xml = _insert_document_fragments(xml, fragments)
+    new_rels = package["rels"][len(original_rels) :]
+    if new_rels:
+        rels_xml = _append_relationships_xml(rels_xml, new_rels)
+        parts[rels_name] = rels_xml.encode("utf-8")
+    content_types = parts.get("[Content_Types].xml", b"").decode("utf-8")
+    if content_types:
+        content_types = _ensure_content_types(content_types, package)
+        parts["[Content_Types].xml"] = content_types.encode("utf-8")
+    parts["word/document.xml"] = xml.encode("utf-8")
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in parts.items():
+            archive.writestr(name, data)
+    return output.getvalue()
 
 
 def _normalize_block(item, index: int) -> dict:
@@ -321,83 +369,23 @@ def _new_package() -> dict:
     }
 
 
-def _load_package(document: bytes) -> dict:
-    source = zipfile.ZipFile(io.BytesIO(document))
-    try:
-        xml = source.read("word/document.xml")
-    except KeyError as exc:
-        source.close()
-        raise ValueError("docx is missing word/document.xml") from exc
-    root = ElementTree.fromstring(xml)
-    rels = []
-    next_rid = 1
-    if "word/_rels/document.xml.rels" in source.namelist():
-        rel_root = ElementTree.fromstring(source.read("word/_rels/document.xml.rels"))
-        for rel in rel_root:
-            rid = rel.get("Id") or ""
-            rels.append({"id": rid, "type": rel.get("Type") or "", "target": rel.get("Target") or ""})
-            if rid.startswith("rId"):
-                try:
-                    next_rid = max(next_rid, int(rid[3:]) + 1)
-                except ValueError:
-                    pass
-    parts = {}
-    for name in source.namelist():
-        if name in {"[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/_rels/document.xml.rels"}:
-            continue
-        parts[name] = source.read(name)
-    defaults = {"rels": "application/vnd.openxmlformats-package.relationships+xml", "xml": "application/xml"}
-    overrides = {
-        "/word/document.xml": "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
-    }
-    if "[Content_Types].xml" in source.namelist():
-        types_root = ElementTree.fromstring(source.read("[Content_Types].xml"))
-        for node in types_root:
-            if node.tag.endswith("Default"):
-                defaults[node.get("Extension") or ""] = node.get("ContentType") or ""
-            elif node.tag.endswith("Override"):
-                overrides[node.get("PartName") or ""] = node.get("ContentType") or ""
-    source.close()
-    if "word/styles.xml" not in parts:
-        parts["word/styles.xml"] = STYLES.encode("utf-8")
-        overrides["/word/styles.xml"] = "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"
-        if not any(item["target"] == "styles.xml" for item in rels):
-            rels.append(
-                {
-                    "id": f"rId{next_rid}",
-                    "type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles",
-                    "target": "styles.xml",
-                }
-            )
-            next_rid += 1
-    return {
-        "document": root,
-        "rels": rels,
-        "parts": parts,
-        "defaults": defaults,
-        "overrides": overrides,
-        "next_rid": next_rid,
-        "next_docpr": _next_docpr(root),
-        "root_rels": [
-            {
-                "id": "rId1",
-                "type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
-                "target": "word/document.xml",
-            }
-        ],
-    }
-
-
 def _append_blocks(package: dict, blocks: list[dict]) -> None:
-    if not blocks:
-        raise ValueError("document has no content")
-    if len(blocks) > MAX_BLOCKS:
-        raise ValueError(f"document has more than {MAX_BLOCKS} blocks")
     body = package["document"].find(W + "body")
     if body is None:
         raise ValueError("docx is missing document body")
     sect = body.find(W + "sectPr")
     insert_at = list(body).index(sect) if sect is not None else len(list(body))
+    for element in _block_elements(package, blocks):
+        body.insert(insert_at, element)
+        insert_at += 1
+
+
+def _block_elements(package: dict, blocks: list[dict]) -> list:
+    if not blocks:
+        raise ValueError("document has no content")
+    if len(blocks) > MAX_BLOCKS:
+        raise ValueError(f"document has more than {MAX_BLOCKS} blocks")
+    elements = []
     total = 0
     for block in blocks:
         kind = block["type"]
@@ -413,12 +401,144 @@ def _append_blocks(package: dict, blocks: list[dict]) -> None:
             total += len(block.get("text") or "")
         if total > MAX_TOTAL_CHARS:
             raise ValueError(f"document text is longer than {MAX_TOTAL_CHARS} characters")
-        body.insert(insert_at, element)
-        insert_at += 1
+        elements.append(element)
         caption = block.get("caption") or ""
         if caption:
-            body.insert(insert_at, _paragraph(caption))
-            insert_at += 1
+            elements.append(_paragraph(caption))
+    return elements
+
+
+def _block_fragments(package: dict, blocks: list[dict]) -> list[str]:
+    return [ElementTree.tostring(element, encoding="unicode") for element in _block_elements(package, blocks)]
+
+
+def _parse_relationships(rels_xml: str) -> list[dict]:
+    if not rels_xml.strip():
+        return []
+    root = ElementTree.fromstring(rels_xml.encode("utf-8"))
+    rels = []
+    for rel in root:
+        item = {"id": rel.get("Id") or "", "type": rel.get("Type") or "", "target": rel.get("Target") or ""}
+        target_mode = rel.get("TargetMode")
+        if target_mode:
+            item["target_mode"] = target_mode
+        rels.append(item)
+    return rels
+
+
+def _next_relationship_id(rels: list[dict]) -> int:
+    next_rid = 1
+    for rel in rels:
+        rid = rel.get("id") or ""
+        if rid.startswith("rId"):
+            try:
+                next_rid = max(next_rid, int(rid[3:]) + 1)
+            except ValueError:
+                continue
+    return next_rid
+
+
+def _next_docpr_from_xml(xml: str) -> int:
+    highest = 0
+    for match in re.finditer(r'\b(?:wp:)?docPr\b[^>]*\bid="(\d+)"', xml):
+        highest = max(highest, int(match.group(1)))
+    return highest + 1
+
+
+def _ensure_document_namespaces(xml: str, fragments: list[str]) -> str:
+    blob = "".join(fragments)
+    needed = {
+        "w": W_NS,
+        "r": R_NS,
+        "wp": WP_NS,
+        "a": A_NS,
+        "pic": PIC_NS,
+        "c": C_NS,
+    }
+    match = re.search(r"<[^!?/][^>]*document\b[^>]*>", xml)
+    if match is None:
+        raise ValueError("docx is missing document root")
+    start = match.group(0)
+    updated = start
+    for prefix, uri in needed.items():
+        if f"<{prefix}:" not in blob and f" {prefix}:" not in blob and f"</{prefix}:" not in blob:
+            continue
+        if f"xmlns:{prefix}=" in updated:
+            continue
+        updated = updated[:-1] + f' xmlns:{prefix}="{uri}">'
+    if updated == start:
+        return xml
+    return xml[: match.start()] + updated + xml[match.end() :]
+
+
+def _insert_document_fragments(xml: str, fragments: list[str]) -> str:
+    close = xml.rfind("</w:body>")
+    if close < 0:
+        raise ValueError("docx is missing document body")
+    before = xml[:close]
+    stripped = before.rstrip()
+    insert_at = close
+    if stripped.endswith("</w:sectPr>"):
+        start = stripped.rfind("<w:sectPr")
+        if start >= 0:
+            insert_at = start
+    else:
+        self_closing = re.search(r"<w:sectPr\b[^>]*/>\s*$", stripped)
+        if self_closing:
+            insert_at = self_closing.start()
+    return xml[:insert_at] + "".join(fragments) + xml[insert_at:]
+
+
+def _append_relationships_xml(rels_xml: str, rels: list[dict]) -> str:
+    pieces = []
+    for rel in rels:
+        attrs = f'Id="{rel["id"]}" Type="{rel["type"]}" Target="{rel["target"]}"'
+        if rel.get("target_mode"):
+            attrs += f' TargetMode="{rel["target_mode"]}"'
+        pieces.append(f"<Relationship {attrs}/>")
+    if not rels_xml.strip():
+        return (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<Relationships xmlns="{REL_NS}">{"".join(pieces)}</Relationships>'
+        )
+    close_match = re.search(r"</(?:[\w]+:)?Relationships\s*>", rels_xml)
+    if close_match is None:
+        raise ValueError("docx relationships part is invalid")
+    prefix_match = re.search(r"<((?:[\w]+:)?)Relationships\b", rels_xml)
+    prefix = prefix_match.group(1) if prefix_match else ""
+    addition = "".join(piece.replace("<Relationship ", f"<{prefix}Relationship ", 1) for piece in pieces)
+    return rels_xml[: close_match.start()] + addition + rels_xml[close_match.start() :]
+
+
+def _ensure_content_types(xml: str, package: dict) -> str:
+    updated = xml
+    for ext, content_type in package["defaults"].items():
+        if not ext or f'Extension="{ext}"' in updated:
+            continue
+        close_match = re.search(r"</(?:[\w]+:)?Types\s*>", updated)
+        if close_match is None:
+            raise ValueError("docx content types part is invalid")
+        prefix_match = re.search(r"<((?:[\w]+:)?)Types\b", updated)
+        prefix = prefix_match.group(1) if prefix_match else ""
+        updated = (
+            updated[: close_match.start()]
+            + f'<{prefix}Default Extension="{ext}" ContentType="{content_type}"/>'
+            + updated[close_match.start() :]
+        )
+    for part, content_type in package["overrides"].items():
+        if f'PartName="{part}"' in updated:
+            continue
+        close_match = re.search(r"</(?:[\w]+:)?Types\s*>", updated)
+        if close_match is None:
+            raise ValueError("docx content types part is invalid")
+        prefix_match = re.search(r"<((?:[\w]+:)?)Types\b", updated)
+        prefix = prefix_match.group(1) if prefix_match else ""
+        updated = (
+            updated[: close_match.start()]
+            + f'<{prefix}Override PartName="{part}" ContentType="{content_type}"/>'
+            + updated[close_match.start() :]
+        )
+    return updated
 
 
 def _package_bytes(package: dict) -> bytes:
@@ -435,24 +555,31 @@ def _package_bytes(package: dict) -> bytes:
 
 
 def _content_types_xml(package: dict) -> bytes:
-    root = ElementTree.Element("{%s}Types" % CT_NS)
+    parts = [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+        f'<Types xmlns="{CT_NS}">',
+    ]
     for ext, content_type in package["defaults"].items():
         if ext:
-            ElementTree.SubElement(root, "{%s}Default" % CT_NS, {"Extension": ext, "ContentType": content_type})
+            parts.append(f'<Default Extension="{ext}" ContentType="{content_type}"/>')
     for part, content_type in package["overrides"].items():
-        ElementTree.SubElement(root, "{%s}Override" % CT_NS, {"PartName": part, "ContentType": content_type})
-    return ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
+        parts.append(f'<Override PartName="{part}" ContentType="{content_type}"/>')
+    parts.append("</Types>")
+    return "".join(parts).encode("utf-8")
 
 
 def _rels_xml(rels: list[dict]) -> bytes:
-    root = ElementTree.Element("{%s}Relationships" % REL_NS)
+    parts = [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+        f'<Relationships xmlns="{REL_NS}">',
+    ]
     for rel in rels:
-        ElementTree.SubElement(
-            root,
-            "{%s}Relationship" % REL_NS,
-            {"Id": rel["id"], "Type": rel["type"], "Target": rel["target"]},
-        )
-    return ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
+        attrs = f'Id="{rel["id"]}" Type="{rel["type"]}" Target="{rel["target"]}"'
+        if rel.get("target_mode"):
+            attrs += f' TargetMode="{rel["target_mode"]}"'
+        parts.append(f"<Relationship {attrs}/>")
+    parts.append("</Relationships>")
+    return "".join(parts).encode("utf-8")
 
 
 def _paragraph(text: str, style: str | None = None):

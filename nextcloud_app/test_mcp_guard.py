@@ -348,6 +348,73 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
             self.assertIn("word/media/image1.png", archive.namelist())
             self.assertIn("word/charts/chart1.xml", archive.namelist())
 
+    def test_append_docx_preserves_existing_word_package(self):
+        create_path = REPO_ROOT / "deploy" / "nextcloud-mcp" / "guard" / "office_create.py"
+        spec = importlib.util.spec_from_file_location("nextcloud_mcp_guard_office_create_preserve", create_path)
+        create = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(create)
+        office_path = REPO_ROOT / "deploy" / "nextcloud-mcp" / "guard" / "office_edit.py"
+        office_spec = importlib.util.spec_from_file_location("nextcloud_mcp_guard_office_edit_preserve", office_path)
+        office = importlib.util.module_from_spec(office_spec)
+        office_spec.loader.exec_module(office)
+        source = (REPO_ROOT / "macroops_app" / "assets" / "blank_with_footnotes.docx").read_bytes()
+        appended = create.append_docx(source, create.blocks_from_arguments({"text": "Хвост"}))
+        self.assertIn("Хвост", office.extract_docx_text(appended))
+        with __import__("zipfile").ZipFile(io.BytesIO(appended)) as archive:
+            document_xml = archive.read("word/document.xml").decode("utf-8")
+            root_rels = archive.read("_rels/.rels").decode("utf-8")
+        ignorable = __import__("re").search(r'Ignorable="([^"]*)"', document_xml)
+        self.assertIsNotNone(ignorable)
+        declared = set(__import__("re").findall(r"xmlns:([A-Za-z0-9]+)=", document_xml[:4000]))
+        missing = [prefix for prefix in ignorable.group(1).split() if prefix not in declared]
+        self.assertEqual(missing, [])
+        self.assertIn("docProps/core.xml", root_rels)
+        self.assertIn("docProps/app.xml", root_rels)
+
+        hyperlink = io.BytesIO()
+        with __import__("zipfile").ZipFile(hyperlink, "w") as archive:
+            archive.writestr(
+                "[Content_Types].xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                '<Default Extension="xml" ContentType="application/xml"/>'
+                '<Override PartName="/word/document.xml" '
+                'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                "</Types>",
+            )
+            archive.writestr(
+                "_rels/.rels",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" '
+                'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+                'Target="word/document.xml"/>'
+                "</Relationships>",
+            )
+            archive.writestr(
+                "word/document.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                '<w:body><w:p><w:hyperlink r:id="rId5"><w:r><w:t>сайт</w:t></w:r></w:hyperlink></w:p>'
+                "<w:sectPr/></w:body></w:document>",
+            )
+            archive.writestr(
+                "word/_rels/document.xml.rels",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId5" '
+                'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" '
+                'Target="https://example.com" TargetMode="External"/>'
+                "</Relationships>",
+            )
+        linked = create.append_docx(hyperlink.getvalue(), create.blocks_from_arguments({"text": "хвост"}))
+        with __import__("zipfile").ZipFile(io.BytesIO(linked)) as archive:
+            rels = archive.read("word/_rels/document.xml.rels").decode("utf-8")
+        self.assertIn('TargetMode="External"', rels)
+        self.assertIn("https://example.com", rels)
+
     def test_guard_tool_results_include_result_type(self):
         guard = _load_guard_app()
         blocked = guard.blocked_rpc_response(7, "denied")
