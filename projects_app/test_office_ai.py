@@ -9,7 +9,13 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from checklists_app.models import ProjectWorkspace
-from core.opencode_client import OpenCodeClient, OpenCodeClientError, OpenCodeSessionMissing, parse_sse_data
+from core.opencode_client import (
+    OpenCodeClient,
+    OpenCodeClientError,
+    OpenCodeSessionMissing,
+    parse_sse_data,
+    session_is_busy,
+)
 from nextcloud_app.models import OnlyOfficeOpenDocument
 from projects_app.models import ProjectRegistration
 from projects_app.office_ai import (
@@ -17,6 +23,7 @@ from projects_app.office_ai import (
     ensure_office_chat_session,
     live_context_path,
     office_model_catalog,
+    refresh_turn,
     resolve_office_document,
     start_turn,
     stream_turn,
@@ -61,10 +68,22 @@ class FakeOpenCode:
         return None
 
     def latest_assistant_text(self, session_id):
+        if getattr(self, "latest_error", False):
+            raise OpenCodeClientError("answer unavailable")
         return self.answer
 
     def interrupt(self, session_id):
         self.interrupted = True
+
+    def get_session(self, session_id):
+        self.calls.append(("get_session", session_id))
+        if getattr(self, "busy", False):
+            return {"id": session_id, "time": {"busy": 20, "idle": 10}, "outcome": ""}
+        return {
+            "id": session_id,
+            "time": {"busy": 10, "idle": 20},
+            "outcome": getattr(self, "outcome", "succeeded"),
+        }
 
 
 class FakeHttp:
@@ -506,6 +525,166 @@ class OfficeAiBridgeTests(TestCase):
         self.assertEqual(turn.answer, "")
         self.assertNotIn("pong", body)
 
+    def test_idle_console_releases_a_turn_left_running_after_stream_drop(self):
+        client = FakeOpenCode(answer="Файл создан.")
+        client.busy = True
+        turn = start_turn(
+            self.staff,
+            self.workspace,
+            "b" * 64,
+            "создай файл",
+            "",
+            "",
+            "абзац",
+            client=client,
+        )
+        turn.prompt_sent = True
+        turn.save(update_fields=["prompt_sent", "updated_at"])
+        stream = stream_turn(turn, client=client)
+        next(stream)
+        stream.close()
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, OfficeAiTurn.STATUS_RUNNING)
+        with self.assertRaises(OfficeAiError) as raised:
+            start_turn(
+                self.staff,
+                self.workspace,
+                "b" * 64,
+                "продолжай",
+                "",
+                "",
+                "абзац",
+                client=client,
+            )
+        self.assertEqual(raised.exception.status, 409)
+        client.busy = False
+        recovered = refresh_turn(turn, client=client)
+        self.assertEqual(recovered.status, OfficeAiTurn.STATUS_DONE)
+        self.assertEqual(recovered.answer, "Файл создан.")
+        retry = start_turn(
+            self.staff,
+            self.workspace,
+            "b" * 64,
+            "продолжай",
+            "",
+            "",
+            "абзац",
+            client=client,
+        )
+        self.assertEqual(retry.status, OfficeAiTurn.STATUS_RUNNING)
+
+    def test_reconnected_stream_keeps_the_full_assistant_answer(self):
+        client = FakeOpenCode(
+            events=[
+                {"type": "session.text.delta", "data": {"sessionID": "ses-1", "delta": "создан."}},
+                {"type": "session.execution.succeeded", "data": {"sessionID": "ses-1"}},
+            ],
+            answer="Файл создан.",
+        )
+        client.busy = True
+        turn = start_turn(
+            self.staff,
+            self.workspace,
+            "d" * 64,
+            "создай файл",
+            "",
+            "",
+            "абзац",
+            client=client,
+        )
+        turn.prompt_sent = True
+        turn.answer = "Файл "
+        turn.save(update_fields=["prompt_sent", "answer", "updated_at"])
+        body = "".join(stream_turn(turn, client=client))
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, OfficeAiTurn.STATUS_DONE)
+        self.assertEqual(turn.answer, "Файл создан.")
+        self.assertIn("Файл создан.", body)
+        self.assertNotIn('"answer": "создан."', body)
+
+    def test_refresh_waits_when_finished_answer_cannot_be_read(self):
+        client = FakeOpenCode(answer="Файл создан.")
+        client.latest_error = True
+        turn = start_turn(
+            self.staff,
+            self.workspace,
+            "e" * 64,
+            "создай файл",
+            "",
+            "",
+            "абзац",
+            client=client,
+        )
+        turn.prompt_sent = True
+        turn.save(update_fields=["prompt_sent", "updated_at"])
+        recovered = refresh_turn(turn, client=client)
+        self.assertEqual(recovered.status, OfficeAiTurn.STATUS_RUNNING)
+        self.assertEqual(recovered.answer, "")
+
+    def test_reconnected_stream_stays_running_when_full_answer_cannot_be_read(self):
+        client = FakeOpenCode(
+            events=[
+                {"type": "session.text.delta", "data": {"sessionID": "ses-1", "delta": "создан."}},
+                {"type": "session.execution.succeeded", "data": {"sessionID": "ses-1"}},
+            ],
+            answer="Файл создан.",
+        )
+        client.busy = True
+        client.latest_error = True
+        turn = start_turn(
+            self.staff,
+            self.workspace,
+            "f" * 64,
+            "создай файл",
+            "",
+            "",
+            "абзац",
+            client=client,
+        )
+        turn.prompt_sent = True
+        turn.answer = "Файл "
+        turn.save(update_fields=["prompt_sent", "answer", "updated_at"])
+        body = "".join(stream_turn(turn, client=client))
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, OfficeAiTurn.STATUS_RUNNING)
+        self.assertEqual(turn.answer, "Файл ")
+        self.assertNotIn('"type": "done"', body)
+
+    @patch("projects_app.office_ai.client_for_user")
+    @patch("projects_app.office_ai_views.refresh_turn")
+    def test_http_turn_refresh_returns_finished_answer(self, refresh, client_for_user):
+        client = FakeOpenCode(answer="Файл создан.")
+        client_for_user.return_value = client
+        token = issue_document_token(self.staff, self.workspace, "c" * 64)
+        turn = start_turn(
+            self.staff,
+            self.workspace,
+            "c" * 64,
+            "создай файл",
+            "",
+            "",
+            "абзац",
+            client=client,
+        )
+        turn.prompt_sent = True
+        turn.save(update_fields=["prompt_sent", "updated_at"])
+
+        def finish(row, client=None):
+            row.status = OfficeAiTurn.STATUS_DONE
+            row.answer = "Файл создан."
+            row.save(update_fields=["status", "answer", "updated_at"])
+            return row
+
+        refresh.side_effect = finish
+        response = self.client.get(
+            f"/office/ai/turns/{turn.pk}/",
+            HTTP_AUTHORIZATION="Bearer " + token,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        self.assertEqual(payload["status"], "done")
+        self.assertEqual(payload["answer"], "Файл создан.")
+
     def test_panel_ready_starts_the_personal_console(self):
         resolved = resolve_document(
             self.staff,
@@ -838,6 +1017,8 @@ class OpenCodeClientContractTests(TestCase):
         events = list(client.iter_events("ses-9"))
         self.assertEqual(events[0]["data"]["delta"], "ok")
         self.assertIsNone(parse_sse_data(": heartbeat"))
+        self.assertTrue(session_is_busy({"time": {"busy": 20, "idle": 10}}))
+        self.assertFalse(session_is_busy({"time": {"busy": 10, "idle": 20}, "outcome": "succeeded"}))
 
     def test_sse_keeps_utf8_when_requests_defaults_to_latin1(self):
         payload = 'data: {"type":"session.text.delta","data":{"sessionID":"ses-9","delta":"В документе"}}'
