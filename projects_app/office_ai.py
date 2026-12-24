@@ -702,6 +702,11 @@ def build_prompt(prompt, selection, preset, file_key, relative):
         raise OfficeAiError("Введите вопрос или выберите действие.", 400)
     parts = [
         "Работай с файлами текущего каталога проекта. "
+        "Новый .docx создавай только через nextcloud_nc_webdav_create_docx: "
+        "передай path и text или blocks с абзацами, заголовками, таблицами, "
+        "рисунками из Nextcloud и диаграммами. "
+        "В закрытый .docx дописывай через nextcloud_nc_webdav_append_docx. "
+        "Не собирай ZIP, XML и base64. "
         "Открытый в OnlyOffice документ нельзя перезаписывать на диске. "
         "Меняй его содержание только кодом в блоке ```office-js. "
         "Плагин сам выполнит этот блок в редакторе как соавтор: "

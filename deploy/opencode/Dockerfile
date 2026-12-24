@@ -1,4 +1,4 @@
-# Personal OpenCode image with the same office stack as deploy/dsh/Dockerfile.
+# Personal OpenCode image. Office files are built by the Nextcloud MCP guard.
 # Pin OPENCODE_VERSION and rebuild when upgrading. Do not use :latest.
 
 FROM debian:bookworm-slim
@@ -22,24 +22,11 @@ RUN set -eux; \
         bash \
         ca-certificates \
         curl \
-        fonts-crosextra-caladea \
-        fonts-crosextra-carlito \
-        fonts-dejavu-core \
-        fonts-liberation \
         git \
-        libreoffice-calc \
-        libreoffice-writer \
-        poppler-utils \
         procps \
         python3 \
-        python3-pip \
-        qpdf \
         tini \
         unzip; \
-    python3 -m pip install --no-cache-dir --break-system-packages \
-        "openpyxl==3.1.5" \
-        "pypdf==6.1.3" \
-        "python-docx==1.1.2"; \
     curl -fsSL "https://opencode.ai/files/bin/${OPENCODE_VERSION}/opencode-linux-x64.tar.gz" \
         -o /tmp/opencode-linux-x64.tar.gz; \
     echo "${OPENCODE_SHA256}  /tmp/opencode-linux-x64.tar.gz" | sha256sum -c -; \

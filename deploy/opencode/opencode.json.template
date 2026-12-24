@@ -76,6 +76,8 @@
     { "action": "nextcloud_nc_webdav_list_trash", "resource": "*", "effect": "allow" },
     { "action": "nextcloud_nc_webdav_write_file", "resource": "*", "effect": "ask" },
     { "action": "nextcloud_nc_webdav_edit_file", "resource": "*", "effect": "ask" },
+    { "action": "nextcloud_nc_webdav_create_docx", "resource": "*", "effect": "ask" },
+    { "action": "nextcloud_nc_webdav_append_docx", "resource": "*", "effect": "ask" },
     { "action": "nextcloud_nc_webdav_create_directory", "resource": "*", "effect": "ask" },
     { "action": "nextcloud_nc_webdav_move_resource", "resource": "*", "effect": "ask" },
     { "action": "nextcloud_nc_webdav_copy_resource", "resource": "*", "effect": "ask" },

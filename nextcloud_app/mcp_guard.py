@@ -47,6 +47,8 @@ MUTATING_TOOLS = frozenset(
     {
         "nc_webdav_write_file",
         "nc_webdav_edit_file",
+        "nc_webdav_create_docx",
+        "nc_webdav_append_docx",
         "nc_webdav_create_directory",
         "nc_webdav_delete_resource",
         "nc_webdav_move_resource",
@@ -61,6 +63,8 @@ OVERWRITE_TOOLS = frozenset(
     {
         "nc_webdav_write_file",
         "nc_webdav_edit_file",
+        "nc_webdav_create_docx",
+        "nc_webdav_append_docx",
         "nc_webdav_move_resource",
         "nc_webdav_copy_resource",
         "nc_webdav_restore_version",
