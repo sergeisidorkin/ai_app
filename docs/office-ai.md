@@ -92,9 +92,10 @@ Nextcloud MCP. `/opt/dsh` mounts are not changed.
 
 A new `.docx` is created only with `nc_webdav_create_docx`. The guard
 builds the Word file from `text` or from `blocks` with paragraphs,
-headings and tables, then writes it with the user's Nextcloud token.
-`nc_webdav_write_file` refuses a `.docx` path. Pictures and charts in a
-new file are not in this first create step.
+headings, tables, Nextcloud pictures and charts, then writes it with the
+user's Nextcloud token. `nc_webdav_append_docx` adds the same blocks to
+the end of a closed `.docx`. `nc_webdav_write_file` refuses a `.docx`
+path. Picture blocks take a Nextcloud path, not an internet URL.
 
 ## What Deploy installs
 

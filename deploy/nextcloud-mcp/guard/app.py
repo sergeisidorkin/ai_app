@@ -86,6 +86,7 @@ MUTATING_TOOLS = frozenset(
         "nc_webdav_write_file",
         "nc_webdav_edit_file",
         "nc_webdav_create_docx",
+        "nc_webdav_append_docx",
         "nc_webdav_create_directory",
         "nc_webdav_delete_resource",
         "nc_webdav_move_resource",
@@ -522,6 +523,35 @@ def _upstream_file_exists(handler: BaseHTTPRequestHandler, payload: dict, path: 
         raise
 
 
+def _read_upstream_bytes(handler: BaseHTTPRequestHandler, payload: dict, path: str, request_id: str) -> tuple[bytes, str]:
+    read_rpc = call_upstream_rpc(
+        handler,
+        {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "tools/call",
+            "params": tool_params_from_rpc(
+                payload,
+                "nc_webdav_read_file",
+                {"path": path, "parse_document": "raw"},
+            ),
+        },
+    )
+    return office_edit.decode_raw_docx(office_edit.tool_result_payload(read_rpc))
+
+
+def _load_docx_images(handler: BaseHTTPRequestHandler, payload: dict, blocks: list[dict]) -> list[dict]:
+    images = {}
+    for image_path in office_create.image_paths(blocks):
+        if image_path in images:
+            continue
+        data, _etag = _read_upstream_bytes(handler, payload, image_path, "guard-docx-image")
+        if len(data) > office_create.MAX_IMAGE_BYTES:
+            raise ValueError(f"image is larger than {office_create.MAX_IMAGE_BYTES} bytes")
+        images[image_path] = (data, office_create.detect_image_ext(data, image_path))
+    return office_create.attach_image_bytes(blocks, images)
+
+
 def handle_docx_create(handler: BaseHTTPRequestHandler, payload: dict) -> None:
     arguments = tool_arguments_from_rpc(payload)
     path = str(arguments.get("path") or "")
@@ -529,6 +559,7 @@ def handle_docx_create(handler: BaseHTTPRequestHandler, payload: dict) -> None:
         if not office_edit.is_docx_path(path):
             raise ValueError("path must end with .docx")
         blocks = office_create.blocks_from_arguments(arguments)
+        blocks = _load_docx_images(handler, payload, blocks)
         document = office_create.build_docx(blocks)
         if _upstream_file_exists(handler, payload, path):
             raise ValueError("Файл уже существует; создайте документ под новым именем.")
@@ -572,6 +603,63 @@ def handle_docx_create(handler: BaseHTTPRequestHandler, payload: dict) -> None:
         )
     except Exception as exc:
         record_audit("nc_webdav_create_docx", "error", path, str(exc))
+        send_json(handler, blocked_rpc_response(payload.get("id"), str(exc)))
+
+
+def handle_docx_append(handler: BaseHTTPRequestHandler, payload: dict) -> None:
+    arguments = tool_arguments_from_rpc(payload)
+    path = str(arguments.get("path") or "")
+    if_match = arguments.get("if_match")
+    try:
+        if not office_edit.is_docx_path(path):
+            raise ValueError("path must end with .docx")
+        blocks = office_create.blocks_from_arguments(arguments)
+        blocks = _load_docx_images(handler, payload, blocks)
+        document, etag = _read_upstream_bytes(handler, payload, path, "guard-docx-append-read")
+        if if_match and etag and str(if_match) not in {"*", etag}:
+            raise ValueError("Файл изменился после чтения; прочитайте его снова.")
+        updated = office_create.append_docx(document, blocks)
+        write_rpc = call_upstream_rpc(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": "guard-docx-append-write",
+                "method": "tools/call",
+                "params": tool_params_from_rpc(
+                    payload,
+                    "nc_webdav_write_file",
+                    {
+                        "path": path,
+                        "content": office_edit.encode_docx(updated),
+                        "content_type": office_edit.DOCX_CONTENT_TYPE,
+                        "if_match": etag or if_match or "*",
+                    },
+                ),
+            },
+        )
+        written = office_edit.tool_result_payload(write_rpc)
+        result = {
+            "path": path,
+            "etag": written.get("etag"),
+            "size": written.get("size") or len(updated),
+            "blocks": len(blocks),
+            "success": True,
+        }
+        record_audit("nc_webdav_append_docx", "allowed", path, "docx appended")
+        send_json(
+            handler,
+            {
+                "jsonrpc": "2.0",
+                "id": payload.get("id"),
+                "result": tool_call_result(
+                    [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
+                    is_error=False,
+                    structured=result,
+                ),
+            },
+        )
+    except Exception as exc:
+        record_audit("nc_webdav_append_docx", "error", path, str(exc))
         send_json(handler, blocked_rpc_response(payload.get("id"), str(exc)))
 
 
@@ -795,6 +883,9 @@ class GuardHandler(BaseHTTPRequestHandler):
             return
         if tool_name == "nc_webdav_create_docx":
             handle_docx_create(self, payload)
+            return
+        if tool_name == "nc_webdav_append_docx":
+            handle_docx_append(self, payload)
             return
         if tool_name == "nc_webdav_write_file" and office_edit.is_docx_path(path):
             record_audit(tool_name, "denied_policy", path, office_edit.DOCX_WRITE_DENIED_MESSAGE)

@@ -85,6 +85,12 @@ class NextcloudMcpGuardDjangoTests(TestCase):
         )
         self.assertFalse(blocked_create["allowed"])
         self.assertEqual(blocked_create["status"], "blocked_open_in_onlyoffice")
+        blocked_append = evaluate_mutating_call(
+            "nc_webdav_append_docx",
+            {"path": "Projects/MCP/Reports/open.docx"},
+        )
+        self.assertFalse(blocked_append["allowed"])
+        self.assertEqual(blocked_append["status"], "blocked_open_in_onlyoffice")
 
     @override_settings(MCP_GUARD_INTERNAL_TOKEN=GUARD_TOKEN)
     def test_closed_file_write_is_allowed_and_audited(self):
@@ -250,6 +256,9 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
         created = [tool for tool in rewritten["result"]["tools"] if tool.get("name") == "nc_webdav_create_docx"]
         self.assertEqual(len(created), 1)
         self.assertIn("blocks", created[0]["description"])
+        self.assertIn("image", created[0]["description"])
+        appended = [tool for tool in rewritten["result"]["tools"] if tool.get("name") == "nc_webdav_append_docx"]
+        self.assertEqual(len(appended), 1)
 
     def test_create_docx_builds_paragraphs_heading_and_table(self):
         create_path = REPO_ROOT / "deploy" / "nextcloud-mcp" / "guard" / "office_create.py"
@@ -280,6 +289,64 @@ class NextcloudMcpGuardProcessTests(SimpleTestCase):
         self.assertIn("12", extracted)
         with self.assertRaises(ValueError):
             create.blocks_from_arguments({"text": "Тест", "blocks": [{"type": "paragraph", "text": "x"}]})
+        with self.assertRaises(ValueError):
+            create.blocks_from_arguments(
+                {"blocks": [{"type": "image", "path": "https://example.com/a.png"}]}
+            )
+
+    def test_create_docx_embeds_picture_and_chart_and_appends(self):
+        create_path = REPO_ROOT / "deploy" / "nextcloud-mcp" / "guard" / "office_create.py"
+        spec = importlib.util.spec_from_file_location("nextcloud_mcp_guard_office_create_media", create_path)
+        create = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(create)
+        office_path = REPO_ROOT / "deploy" / "nextcloud-mcp" / "guard" / "office_edit.py"
+        office_spec = importlib.util.spec_from_file_location("nextcloud_mcp_guard_office_edit_media", office_path)
+        office = importlib.util.module_from_spec(office_spec)
+        office_spec.loader.exec_module(office)
+        png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
+            b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        blocks = create.blocks_from_arguments(
+            {
+                "blocks": [
+                    {"type": "paragraph", "text": "Схема"},
+                    {"type": "image", "path": "Figures/plan.png", "caption": "План участка"},
+                    {
+                        "type": "chart",
+                        "chart": "bar",
+                        "categories": ["A", "B"],
+                        "series": [{"name": "Запас", "values": [3, 5]}],
+                        "caption": "Запасы",
+                    },
+                ]
+            }
+        )
+        attached = create.attach_image_bytes(
+            blocks,
+            {"Figures/plan.png": (png, create.detect_image_ext(png, "Figures/plan.png"))},
+        )
+        document = create.build_docx(attached)
+        extracted = office.extract_docx_text(document)
+        self.assertIn("Схема", extracted)
+        self.assertIn("План участка", extracted)
+        self.assertIn("Запасы", extracted)
+        with __import__("zipfile").ZipFile(io.BytesIO(document)) as archive:
+            names = set(archive.namelist())
+            self.assertIn("word/media/image1.png", names)
+            self.assertIn("word/charts/chart1.xml", names)
+            chart_xml = archive.read("word/charts/chart1.xml").decode("utf-8")
+        self.assertIn("barChart", chart_xml)
+        self.assertIn("Запас", chart_xml)
+        appended = create.append_docx(
+            document,
+            create.blocks_from_arguments({"text": "Хвост"}),
+        )
+        self.assertIn("Хвост", office.extract_docx_text(appended))
+        with __import__("zipfile").ZipFile(io.BytesIO(appended)) as archive:
+            self.assertIn("word/media/image1.png", archive.namelist())
+            self.assertIn("word/charts/chart1.xml", archive.namelist())
 
     def test_guard_tool_results_include_result_type(self):
         guard = _load_guard_app()
@@ -718,6 +785,7 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertIn(("nextcloud_nc_webdav_write_file", "ask"), rules)
         self.assertIn(("nextcloud_nc_webdav_edit_file", "ask"), rules)
         self.assertIn(("nextcloud_nc_webdav_create_docx", "ask"), rules)
+        self.assertIn(("nextcloud_nc_webdav_append_docx", "ask"), rules)
         self.assertIn(("nextcloud_nc_webdav_move_resource", "ask"), rules)
         self.assertIn(("nextcloud_nc_webdav_delete*", "deny"), rules)
         self.assertNotIn(("nextcloud_nc_webdav_delete_resource", "allow"), rules)
@@ -742,6 +810,14 @@ class NextcloudMcpDeployConfigTests(SimpleTestCase):
         self.assertIn("номер файла", agents)
         self.assertIn("nc_webdav_write_file", agents)
         self.assertIn("nextcloud_nc_webdav_create_docx", agents)
+        self.assertIn("nextcloud_nc_webdav_append_docx", agents)
+        self.assertIn("PNG, JPEG или GIF", agents)
+        dockerfile = (self.root / "deploy" / "opencode" / "Dockerfile").read_text(encoding="utf-8")
+        local_dockerfile = (self.root / "deploy" / "opencode" / "Dockerfile.local").read_text(encoding="utf-8")
+        for image in (dockerfile, local_dockerfile):
+            self.assertNotIn("libreoffice-writer", image)
+            self.assertNotIn("python-docx==1.1.2", image)
+            self.assertIn("python3", image)
         self.assertIn("/f/76394", agents)
         self.assertIn("id файла", agents)
 

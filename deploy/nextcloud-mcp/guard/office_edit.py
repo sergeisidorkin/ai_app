@@ -41,12 +41,14 @@ READ_FILE_DESCRIPTION = (
 WRITE_FILE_DESCRIPTION = (
     "Write a plain text or binary file in Nextcloud. Do not use this tool "
     "to create or overwrite a .docx Word document. Create a new .docx with "
-    "nc_webdav_create_docx and change an existing .docx with nc_webdav_edit_file."
+    "nc_webdav_create_docx, append to a closed .docx with nc_webdav_append_docx, "
+    "and change existing text with nc_webdav_edit_file."
 )
 DOCX_WRITE_DENIED_MESSAGE = (
     "Нельзя записывать .docx через nc_webdav_write_file. "
     "Новый документ создайте через nc_webdav_create_docx, "
-    "существующий измените через nc_webdav_edit_file."
+    "допишите закрытый файл через nc_webdav_append_docx, "
+    "существующий текст измените через nc_webdav_edit_file."
 )
 
 ElementTree.register_namespace("w", W_NS)
@@ -133,11 +135,13 @@ def rewrite_tools_list(rpc):
         elif tool.get("name") == "nc_webdav_write_file":
             tool["description"] = WRITE_FILE_DESCRIPTION
     if "nc_webdav_create_docx" not in names:
-        tools.append(dict(_create_docx_tool()))
+        tools.append(dict(_create_module().CREATE_DOCX_TOOL))
+    if "nc_webdav_append_docx" not in names:
+        tools.append(dict(_create_module().APPEND_DOCX_TOOL))
     return rpc
 
 
-def _create_docx_tool() -> dict:
+def _create_module():
     module = sys.modules.get("office_create")
     if module is None:
         path = Path(__file__).resolve().parent / "office_create.py"
@@ -145,7 +149,7 @@ def _create_docx_tool() -> dict:
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
-    return module.CREATE_DOCX_TOOL
+    return module
 
 
 def _paragraph_text(paragraph) -> str:
